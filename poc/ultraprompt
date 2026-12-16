@@ -1,0 +1,5 @@
+#!/bin/sh
+# Launch the ULTRAPROMPT proof of concept. Separate config/data from your own
+# Neovim via NVIM_APPNAME.
+DIR="$(cd "$(dirname "$0")" && pwd)"
+NVIM_APPNAME=ultraprompt-poc exec nvim -u "$DIR/init.lua" "$@"

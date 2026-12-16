@@ -1,0 +1,5 @@
+#!/bin/sh
+# Usage: poc/tests/run features|claude   (headless; UP_MUTE=1 by default)
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+SUITE="${1:-features}"
+UP_MUTE="${UP_MUTE-1}" NVIM_APPNAME=ultraprompt-poc-test exec nvim --headless -u "$DIR/init.lua" -c "luafile $DIR/tests/$SUITE.lua"

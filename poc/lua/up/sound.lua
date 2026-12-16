@@ -1,0 +1,206 @@
+-- Sound: synthesized sound effects (written once as WAV files, played with
+-- afplay) and a spoken announcer (`say` with a hardcoded voice).
+--
+-- Everything runs in detached child processes with kill timeouts, so a hung
+-- player can never block the editor. Never enumerate voices (`say -v '?'`
+-- can hang); the voice is fixed with one fallback to the system default.
+
+local uv = vim.uv
+local M = {}
+
+M.muted = os.getenv('UP_MUTE') == '1'
+M.voice = 'Zarvox'
+M.volume = 0.6
+M.max_voices = 6 -- concurrent effects
+
+local RATE = 22050
+local active = 0
+local speech = nil -- current `say` process
+
+local function sfx_dir()
+  local dir = vim.fn.stdpath('cache') .. '/ultraprompt/sfx'
+  vim.fn.mkdir(dir, 'p')
+  return dir
+end
+
+-- ---- synthesis --------------------------------------------------------------
+
+local function le(n, bytes)
+  local t = {}
+  for i = 1, bytes do
+    t[i] = string.char(n % 256)
+    n = math.floor(n / 256)
+  end
+  return table.concat(t)
+end
+
+-- samples: floats in [-1, 1] -> 16-bit mono PCM WAV
+function M.wav(samples)
+  local parts = {}
+  for i = 1, #samples do
+    local v = math.floor(math.max(-1, math.min(1, samples[i])) * 32767 + 0.5)
+    if v < 0 then v = v + 65536 end
+    parts[i] = string.char(v % 256, math.floor(v / 256))
+  end
+  local data = table.concat(parts)
+  return 'RIFF' .. le(36 + #data, 4) .. 'WAVEfmt ' .. le(16, 4) .. le(1, 2) .. le(1, 2)
+    .. le(RATE, 4) .. le(RATE * 2, 4) .. le(2, 2) .. le(16, 2) .. 'data' .. le(#data, 4) .. data
+end
+
+local function square(ph) return (ph % 1) < 0.5 and 1 or -1 end
+local function saw(ph) return 2 * (ph % 1) - 1 end
+local function sine(ph) return math.sin(2 * math.pi * ph) end
+
+local function synth(dur, fn)
+  local n, out = math.floor(dur * RATE), {}
+  for i = 0, n - 1 do out[i + 1] = fn(i / RATE, i / n) end
+  return out
+end
+
+-- exponential frequency sweep with a decaying envelope
+local function sweep(dur, f0, f1, wave, vol)
+  local ph = 0
+  return synth(dur, function(_, p)
+    ph = ph + f0 * (f1 / f0) ^ p / RATE
+    return wave(ph) * vol * (1 - p)
+  end)
+end
+
+-- note sequence: { {freq, dur}, ... }
+local function seq(notes, wave, vol)
+  local out = {}
+  for _, nd in ipairs(notes) do
+    local ph = 0
+    for _, v in ipairs(synth(nd[2], function(_, p)
+      ph = ph + nd[1] / RATE
+      return wave(ph) * vol * math.min(1, (1 - p) * 5)
+    end)) do out[#out + 1] = v end
+  end
+  return out
+end
+
+M.effects = {
+  blip = function() return sweep(0.06, 880, 1760, square, 0.25) end,
+  zap = function() return sweep(0.25, 1600, 120, saw, 0.35) end,
+  coin = function() return seq({ { 988, 0.07 }, { 1319, 0.3 } }, square, 0.25) end,
+  combo = function() return seq({ { 1047, 0.06 }, { 1319, 0.06 }, { 1568, 0.06 }, { 2093, 0.2 } }, square, 0.22) end,
+  alarm = function() return seq({ { 900, 0.12 }, { 600, 0.12 }, { 900, 0.12 }, { 600, 0.12 } }, square, 0.3) end,
+  streak = function()
+    local ph = 0
+    return synth(0.6, function(t, p)
+      ph = ph + 300 * 8 ^ p / RATE
+      return saw(ph) * 0.3 * (0.6 + 0.4 * sine(t * 18)) * math.min(1, (1 - p) * 3)
+    end)
+  end,
+  boom = function()
+    local ph = 0
+    return synth(0.7, function(_, p)
+      ph = ph + 55 / RATE
+      return ((math.random() * 2 - 1) * 0.5 + sine(ph) * 0.6) * (1 - p) ^ 3
+    end)
+  end,
+}
+
+function M.path(name)
+  local p = sfx_dir() .. '/' .. name .. '.wav'
+  if not uv.fs_stat(p) then
+    local gen = assert(M.effects[name], 'unknown sound: ' .. name)
+    local f = assert(io.open(p, 'wb'))
+    f:write(M.wav(gen()))
+    f:close()
+  end
+  return p
+end
+
+-- ---- processes --------------------------------------------------------------
+
+-- Spawn a detached process with a kill timeout. on_exit(code, ms) is called on
+-- the main loop.
+local function run(cmd, args, timeout_ms, on_exit)
+  local t0 = uv.hrtime()
+  local timer = uv.new_timer()
+  local handle
+  handle = uv.spawn(cmd, { args = args, stdio = { nil, nil, nil } }, function(code)
+    timer:stop()
+    timer:close()
+    handle:close()
+    if on_exit then
+      local ms = (uv.hrtime() - t0) / 1e6
+      vim.schedule(function() on_exit(code, ms) end)
+    end
+  end)
+  if not handle then
+    timer:close()
+    if on_exit then vim.schedule(function() on_exit(-1, 0) end) end
+    return nil
+  end
+  timer:start(timeout_ms, 0, function()
+    if not handle:is_closing() then handle:kill('sigkill') end
+  end)
+  return handle
+end
+
+-- Play a sound effect. opts: { volume, force (play even when muted), on_exit }
+function M.play(name, opts)
+  opts = opts or {}
+  if (M.muted and not opts.force) or active >= M.max_voices then return nil end
+  active = active + 1
+  return run('afplay', { M.path(name), '-v', tostring(opts.volume or M.volume) }, 5000, function(code, ms)
+    active = active - 1
+    if opts.on_exit then opts.on_exit(code, ms) end
+  end)
+end
+
+-- Speak text. Interrupts any current speech. opts: { voice (a fixed name,
+-- never looked up), out (render to file instead of speaking), rate,
+-- on_exit(code, ms) }. When muted (and not
+-- rendering to a file) it fakes the duration so animations still run.
+function M.say(text, opts)
+  opts = opts or {}
+  M.stop_speech()
+  if M.muted and not opts.out then
+    local timer = uv.new_timer()
+    local id = {}
+    speech = { fake = timer, id = id }
+    timer:start(math.max(400, #text * 55), 0, function()
+      timer:close()
+      vim.schedule(function()
+        if speech and speech.id == id then speech = nil end
+        if opts.on_exit then opts.on_exit(0, 0) end
+      end)
+    end)
+    return speech
+  end
+  local function args(voice)
+    local a = {}
+    if voice then vim.list_extend(a, { '-v', voice }) end
+    if opts.rate then vim.list_extend(a, { '-r', tostring(opts.rate) }) end
+    if opts.out then vim.list_extend(a, { '-o', opts.out }) end
+    a[#a + 1] = text
+    return a
+  end
+  local id = {}
+  local function start(voice)
+    local h = run('say', args(voice), 20000, function(code, ms)
+      -- Voice missing: fail fast, retry once with the system default voice.
+      if code ~= 0 and voice and ms < 1500 then return start(nil) end
+      if speech and speech.id == id then speech = nil end
+      if opts.on_exit then opts.on_exit(code, ms) end
+    end)
+    speech = { handle = h, id = id }
+  end
+  start(opts.voice or M.voice)
+  return speech
+end
+
+function M.speaking() return speech ~= nil end
+
+function M.stop_speech()
+  local s = speech
+  speech = nil
+  if not s then return end
+  if s.fake and not s.fake:is_closing() then s.fake:stop(); s.fake:close() end
+  if s.handle and not s.handle:is_closing() then s.handle:kill('sigterm') end
+end
+
+return M

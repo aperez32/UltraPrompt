@@ -1,0 +1,15 @@
+diff --git a/src/viewer.c b/src/viewer.c
+index 086f48b..a45dceb 100644
+--- a/src/viewer.c
++++ b/src/viewer.c
+@@ -411,6 +411,10 @@ static void surface_draw_model(struct surface *surface, const struct model *mode
+     float az_sin = sinf(azimuth);
+ 
+     vec3 light = static_light ? (vec3){0.75, -1.0, -0.5} : (vec3){1, -1, 0};
++    // ULTRAPROMPT: optional light direction override, "x,y,z"
++    const char *light_env = getenv("ASCII_VIEWER_LIGHT");
++    if (light_env)
++        sscanf(light_env, "%f,%f,%f", &light.x, &light.y, &light.z);
+     light = vec3_normalize(light);
+ 
+     for (int f = 0; f < model->faces_count; ++f)
