@@ -56,6 +56,13 @@ effects by tier, each rule with a cooldown, using the tactics in
   combo (rising notes, COMBO ×3/5/8/13/21 banners, coins, the wingman at ×8);
   every tool call scores points × combo, failures still get "+5 for trying";
   the meter drains in the sidebar, and a high score gets its own banner
+- **XP and levels** (`xp.lua`): prompts, tool calls (failures earn a little),
+  turns, lines and every notable event pay XP, multiplied by the live combo.
+  Levels come fast, then slow (100 XP for LV 2, ~2,500 for LV 11); the bar
+  starts 20% full; titles climb from Prompt Intern through 10x Vibe Lord to
+  Touched Grass Once. Level and bar sit at the top of the sidebar with "+N XP"
+  rising off it; LEVEL UP banners, PROMOTED stamps with a wingman radio call,
+  and DAEMON at levels 5, 10 and 20. Demos level up on a throwaway progression
 - **juice** (`juice.lua`): numbers rising off session cards, coin showers and
   confetti on a see-through layer, float shake, impact flashes, a rising tick
   per tool call

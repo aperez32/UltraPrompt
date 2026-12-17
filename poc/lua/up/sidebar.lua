@@ -179,6 +179,31 @@ local function combo_block(frame)
   return { l1, l2, '' }, hl
 end
 
+-- Level, title and XP bar under the header: lines + highlights (rows relative).
+local function xp_block(frame)
+  local xp = require('up.xp')
+  local st = xp.state()
+  local lv = string.format(' LV %d ', st.level)
+  local l1 = fit(lv .. xp.title(st.level), M.width)
+  local need = xp.need(st.level)
+  local nums = string.format(' %s/%s', commas(st.xp), commas(need))
+  local bw = M.width - 1 - dw(nums)
+  local n = math.max(0, math.min(bw, math.floor(st.xp / need * bw + 0.5)))
+  local l2 = ' ' .. string.rep('▰', n) .. string.rep('▱', bw - n) .. nums
+  local now = uv.now()
+  local leveled = xp.last_level and now - xp.last_level < 3000
+  local gained = xp.last_gain and now - xp.last_gain < 600
+  local rain = require('up.banner').RAINBOW
+  local bar_hl = leveled and ('UpSlotRain' .. (frame % #rain + 1)) or (gained and 'UpPopGood' or 'UpPopGold')
+  return { l1, l2 }, {
+    { 1, 0, #lv, leveled and ('UpSlotRain' .. (frame % #rain + 1)) or 'UpCardTitleCur' },
+    { 1, #lv, #l1, 'UpCardTitle' },
+    { 2, 1, 1 + n * 3, bar_hl },
+    { 2, 1 + n * 3, 1 + bw * 3, 'UpCardDim' },
+    { 2, 1 + bw * 3, #l2, 'UpCardText' },
+  }
+end
+
 function M.render(list, cur, buf)
   if not buf or not api.nvim_buf_is_valid(buf) then return end
   M.frame = (M.frame or 0) + 1
@@ -194,13 +219,17 @@ function M.render(list, cur, buf)
   end
   require('up.slots') -- defines the rainbow highlight groups
   require('up.juice')
-  local cb, chl = combo_block(M.frame)
-  local cbase = #lines - 1 -- replaces the blank line under the header
-  if #cb > 0 then
-    lines[#lines] = nil
-    for _, l in ipairs(cb) do lines[#lines + 1] = l end
-    for _, h in ipairs(chl) do hls[#hls + 1] = { cbase + h[1], h[2], h[3], h[4] } end
+  lines[#lines] = nil -- the blank line under the header: XP and combo go there
+  local function append(block, bhl)
+    local base = #lines
+    for _, l in ipairs(block) do lines[#lines + 1] = l end
+    for _, h in ipairs(bhl) do hls[#hls + 1] = { base + h[1], h[2], h[3], h[4] } end
+    return base
   end
+  local xb, xhl = xp_block(M.frame)
+  M.xp_row = append(xb, xhl) + 1 -- the bar's row (0-based window row)
+  local cb, chl = combo_block(M.frame)
+  if #cb > 0 then M.combo_row = append(cb, chl) + 1 else M.combo_row = nil; lines[#lines + 1] = '' end
   M.rows = {}
   for i, sess in ipairs(list) do
     local cl, ch = card(i, sess, stats.sessions[sess.id], i == cur, M.frame)

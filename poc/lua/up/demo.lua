@@ -200,6 +200,9 @@ local function start(opts)
   require('up.slots').hold = true -- the demo pulls the lever itself
   require('up.combo').state = { n = 0, hits = 0, score = 0, last = 0, started = 0 } -- start the combo fresh
   local r = { queue = {}, sessions = {}, asked = {}, subs = {}, busy = false, cleanup = {} }
+  -- demos level up from scratch (LV 1, bar at 20%) without touching your real level
+  require('up.xp').sandbox(true)
+  table.insert(r.cleanup, function() require('up.xp').sandbox(false) end)
   run = r
   function r.on(kind, fn)
     events.on(kind, fn)

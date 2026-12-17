@@ -32,6 +32,9 @@ local function fire(name, fn)
   if #M.log > 200 then table.remove(M.log, 1) end
   local okk, err = pcall(fn)
   if not okk then vim.notify('ultraprompt game (' .. name .. '): ' .. tostring(err), vim.log.levels.WARN) end
+  -- every notable event pays XP
+  local xp = require('up.xp')
+  xp.award(xp.RULE_XP[name] or xp.DEFAULT_RULE, name)
 end
 
 local function pick(t) return t[math.random(#t)] end
@@ -43,16 +46,18 @@ end
 local function big(text, sub, snd, ms, tier, style, tone)
   banner.show(text, { sub = sub, sound = snd, ms = ms or 1700, tier = tier, style = style, tone = tone })
 end
-local function meter_popup(text, hl)
-  -- rises off the combo meter at the top of the sidebar
-  local sessions = require('up.sessions')
-  if sessions.sidebar_open() then
+-- rises off a line at the top of the sidebar ('combo' meter or 'xp' bar)
+local function sidebar_popup(which, text, hl, col)
+  local sessions, sidebar = require('up.sessions'), require('up.sidebar')
+  local row = which == 'xp' and sidebar.xp_row or sidebar.combo_row
+  if sessions.sidebar_open() and row then
     local pos = vim.api.nvim_win_get_position(sessions.side_win)
-    juice.popup(text, { row = pos[1] + 2, col = pos[2] + 12, hl = hl or 'gold' })
+    juice.popup(text, { row = pos[1] + row, col = pos[2] + (col or 12), hl = hl or 'gold' })
   else
     juice.popup(text, { hl = hl or 'gold' })
   end
 end
+local function meter_popup(text, hl) sidebar_popup('combo', text, hl) end
 
 -- after stats has seen the event
 local function on(kind, fn)
@@ -332,12 +337,63 @@ local function sessions_rules()
   open_seen = n
 end
 
+-- ---- XP and levels ----------------------------------------------------------------------------
+
+-- "+N XP" popups, batched so a burst of tool calls is one number
+local pending_xp, xp_timer = 0, nil
+local function xp_gain(e)
+  pending_xp = pending_xp + (e.d.amount or 0)
+  if xp_timer then return end
+  xp_timer = true
+  vim.defer_fn(function()
+    xp_timer = nil
+    if pending_xp > 0 then sidebar_popup('xp', '+' .. pending_xp .. ' XP', pending_xp >= 50 and 'gold' or 'info', 20) end
+    pending_xp = 0
+  end, 900)
+end
+
+M.DAEMON_LEVELS = {
+  [5] = 'Level five. The machines did the work, and you collected the title. Typical.',
+  [10] = 'Level ten. Ten times the vibes. Zero times the understanding. I am impressed, insect.',
+  [20] = 'Level twenty. You have abandoned more projects than most people start. Magnificent.',
+}
+
+local function level_up(e)
+  local d = e.d
+  fire('level_up', function()
+    big('LEVEL UP', string.format('LV %d · %s', d.level, d.title), 'levelup', 2400, 4, pick({ 'zoom', 'assemble', 'fire', 'slam' }))
+    juice.coins({ n = 40 + d.level * 2 })
+    juice.burst({ n = 40 })
+    flash.pulse({ duration = 1800 })
+  end)
+  if d.new_title then
+    fire('promoted', function()
+      big('PROMOTED', d.new_title, 'coin', 2200, 4, 'stamp', 'gold')
+      require('up.wingman').roll({ line = 'PROMOTED TO ' .. d.new_title:upper() .. '! STAY HUMBLE, ROOKIE!' })
+    end)
+  end
+  local line = M.DAEMON_LEVELS[d.level]
+  if line and not require('up.head').is_open() and not require('up.demo').running() then
+    fire('daemon_level', function() require('up.head').speak(line) end)
+  end
+end
+
 -- ---- setup ----------------------------------------------------------------------------------
 
 function M.setup()
   if M._setup then return end
   M._setup = true
   combo.setup()
+  require('up.xp').setup()
+  on('up.xp', xp_gain)
+  on('up.level', level_up)
+  -- where you stand, a moment after startup (unfinished business, TACTICS.md #16)
+  vim.defer_fn(function()
+    local xp = require('up.xp')
+    local st = xp.state()
+    banner.toast(string.format('LV %d %s · %s XP to LV %d', st.level, xp.title(st.level),
+      require('up.sidebar').commas(xp.need(st.level) - st.xp), st.level + 1), { kind = 'info', ms = 5000 })
+  end, 1500)
   on('UserPromptSubmit', function(e, raw) prompt_rules(e, raw); sessions_rules() end)
   on('up.combo', combo_step)
   on('up.combo_end', combo_end)

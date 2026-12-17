@@ -468,7 +468,7 @@ S.assemble = function(h, c)
             g = 30, life = 1.0, ch = cell.ch, hl = cell.hl }
         end
         require('up.juice').spawn(list)
-        api.nvim_buf_set_lines(h.buf, 0, -1, false, {})
+        api.nvim_buf_clear_namespace(h.buf, ns, 0, -1)
       end
       return
     end
@@ -482,29 +482,20 @@ S.assemble = function(h, c)
         grid[r][col] = cell
       end
     end
-    local out, marks = {}, {}
-    for r = 0, A.h - 1 do
-      local row = grid[r]
-      if not row then out[r + 1] = '' else
-        local cols = vim.tbl_keys(row)
-        table.sort(cols)
-        local parts, x, bytes = {}, 0, 0
-        for _, col in ipairs(cols) do
-          local cell = row[col]
-          local gap = string.rep(' ', col - x)
-          parts[#parts + 1] = gap
-          bytes = bytes + #gap
-          parts[#parts + 1] = cell.ch
-          marks[#marks + 1] = { r, bytes, bytes + #cell.ch, (p >= 1 and frame % 4 < 2) and ('UpBanRain' .. ((r + frame) % #M.RAINBOW + 1)) or cell.hl }
-          bytes = bytes + #cell.ch
-          x = col + 1
-        end
-        out[r + 1] = table.concat(parts)
+    -- virtual text at each cell's column: no real spaces between letters, so
+    -- the layer stays truly see-through (spaces in a blended float show bands)
+    if #api.nvim_buf_get_lines(h.buf, 0, -1, false) ~= A.h then
+      local empty = {}
+      for r = 1, A.h do empty[r] = '' end
+      api.nvim_buf_set_lines(h.buf, 0, -1, false, empty)
+    end
+    api.nvim_buf_clear_namespace(h.buf, ns, 0, -1)
+    for r, row in pairs(grid) do
+      for col, cell in pairs(row) do
+        local hl = (p >= 1 and frame % 4 < 2) and ('UpBanRain' .. ((r + frame) % #M.RAINBOW + 1)) or cell.hl
+        pcall(api.nvim_buf_set_extmark, h.buf, ns, r, 0, { virt_text = { { cell.ch, hl } }, virt_text_pos = 'overlay', virt_text_win_col = col })
       end
     end
-    api.nvim_buf_set_lines(h.buf, 0, -1, false, out)
-    api.nvim_buf_clear_namespace(h.buf, ns, 0, -1)
-    for _, m in ipairs(marks) do pcall(api.nvim_buf_set_extmark, h.buf, ns, m[1], m[2], { end_col = m[3], hl_group = m[4] }) end
   end
 end
 

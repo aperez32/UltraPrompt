@@ -121,32 +121,20 @@ local function step()
     end
   end
   particles = alive
-  -- one line per row; particles are 1 cell wide
-  local lines, marks = {}, {}
-  for r = 0, H - 1 do
-    local row = grid[r]
-    if not row then
-      lines[r + 1] = ''
-    else
-      local cols = vim.tbl_keys(row)
-      table.sort(cols)
-      local parts, x, bytes = {}, 0, 0
-      for _, c in ipairs(cols) do
-        local p = row[c]
-        local gap = string.rep(' ', c - x)
-        parts[#parts + 1] = gap
-        bytes = bytes + #gap
-        parts[#parts + 1] = p.ch
-        marks[#marks + 1] = { r, bytes, bytes + #p.ch, p.hl }
-        bytes = bytes + #p.ch
-        x = c + 1
-      end
-      lines[r + 1] = table.concat(parts)
+  -- Particles are drawn as virtual text at their column: the layer's lines
+  -- stay empty, so the cells between particles are truly see-through (real
+  -- spaces in a blended float show up as faint bands).
+  if #api.nvim_buf_get_lines(L.buf, 0, -1, false) ~= H then
+    local empty = {}
+    for r = 1, H do empty[r] = '' end
+    api.nvim_buf_set_lines(L.buf, 0, -1, false, empty)
+  end
+  api.nvim_buf_clear_namespace(L.buf, L.ns, 0, -1)
+  for r, row in pairs(grid) do
+    for c, p in pairs(row) do
+      pcall(api.nvim_buf_set_extmark, L.buf, L.ns, r, 0, { virt_text = { { p.ch, p.hl } }, virt_text_pos = 'overlay', virt_text_win_col = c })
     end
   end
-  api.nvim_buf_set_lines(L.buf, 0, -1, false, lines)
-  api.nvim_buf_clear_namespace(L.buf, L.ns, 0, -1)
-  for _, m in ipairs(marks) do pcall(api.nvim_buf_set_extmark, L.buf, L.ns, m[1], m[2], { end_col = m[3], hl_group = m[4] }) end
   if #particles == 0 then close_layer(); loop = nil; return false end
 end
 

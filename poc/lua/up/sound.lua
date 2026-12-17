@@ -137,6 +137,12 @@ M.effects = {
       return saw(ph) * 0.28 * gap * (0.7 + 0.3 * sine(t * 6))
     end)
   end,
+  levelup = function()
+    local notes = {}
+    for _, f in ipairs({ 523, 659, 784, 1047, 784, 1047, 1319, 1568 }) do notes[#notes + 1] = { f, 0.06 } end
+    notes[#notes + 1] = { 2093, 0.45 }
+    return seq(notes, square, 0.22)
+  end,
   thud = function()
     local ph = 0
     return synth(0.15, function(_, p) ph = ph + 70 / RATE; return sine(ph) * 0.35 * (1 - p) ^ 2 end)

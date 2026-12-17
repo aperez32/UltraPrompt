@@ -9,6 +9,16 @@ vim.fn.mkdir(tmp, 'p')
 
 local sound = require('up.sound')
 
+-- Everything a buffer shows: its text plus virtual text (particle layers and
+-- the assemble banner draw with virtual text).
+local function drawn(buf)
+  local parts = { table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), '\n') }
+  for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
+    for _, chunk in ipairs(m[4].virt_text or {}) do parts[#parts + 1] = chunk[1] end
+  end
+  return table.concat(parts, '\n')
+end
+
 -- Close every session a previous (maybe failed) test left behind.
 local function fresh()
   local sessions = require('up.sessions')
@@ -83,7 +93,7 @@ T.test('banner: ten styles, placed around the stage, two at a time, the rest que
     assert(b, style .. ' did not show')
     T.wait(800, function() return b.frames >= 4 end, style .. ' frames')
     assert(b.rect.col >= A.col and b.rect.col + b.rect.w <= A.col + A.w + 2, style .. ' stays on the stage')
-    local text = table.concat(T.lines(b.buf), '\n')
+    local text = drawn(b.buf)
     assert(text:find('%S'), style .. ' drew nothing')
     if style ~= 'assemble' and style ~= 'ticker' then assert(text:find('RAMPAGE'), style .. ' lost its subtitle') end
     seen[#seen + 1] = string.format('%s@%d,%d', style, b.rect.row, b.rect.col)
@@ -278,7 +288,7 @@ T.test('juice: popups rise and fade, coins and confetti fall on a see-through la
   assert(layer and api.nvim_win_is_valid(layer), 'particle layer up')
   T.eq(api.nvim_win_get_config(layer).zindex, 1, 'below every other float (it would hide them)')
   T.eq(vim.wo[layer].winblend, 100, 'see-through')
-  local txt = table.concat(api.nvim_buf_get_lines(api.nvim_win_get_buf(layer), 0, -1, false))
+  local txt = drawn(api.nvim_win_get_buf(layer))
   assert(txt:find('[%$▪◆✦%*•¢●]'), 'particles drawn')
   T.wait(3000, function() return juice.active() == 0 and not api.nvim_win_is_valid(layer) end, 'particles done, layer closed')
   local f = api.nvim_open_win(api.nvim_create_buf(false, true), false, { relative = 'editor', row = 5, col = 10, width = 5, height = 1, zindex = 180 })
@@ -358,6 +368,73 @@ T.test('game: notable events fire their effects (EVENTS.md tiers)', function()
   end
   require('up.combo').finish()
   T.sleep(3500) -- let banners and particles settle before the next test
+end)
+
+
+T.test('xp: everything earns XP, levels climb a title ladder, the bar starts 20% full', function()
+  local xp, events, combo = require('up.xp'), require('up.events'), require('up.combo')
+  xp.sandbox(true)
+  local st = xp.state()
+  T.eq(st.level, 1, 'fresh level')
+  T.eq(st.xp, math.floor(xp.need(1) * 0.2), 'endowed progress: 20% of the first level')
+  assert(xp.need(1) < xp.need(5) and xp.need(5) < xp.need(20), 'levels get slower')
+  T.eq(xp.title(1), 'Prompt Intern', 'first title')
+  T.eq(xp.title(10), '10x Vibe Lord', 'level 10')
+  T.eq(xp.title(11), '10x Vibe Lord II', 'between titles: roman numerals')
+  local seen = {}
+  local function spy(e) seen[#seen + 1] = e end
+  events.on('up.level', spy)
+  -- base XP from the event stream
+  local function hook(kind, p) p = p or {}; p.hook_event_name = kind; p.session_id = 'xp-1'; events.emit({ src = 'hook', sid = 'xp-1', kind = kind, d = events.slim_hook(p), raw = p }) end
+  local before = st.total
+  hook('UserPromptSubmit', { prompt = 'hello there friend' })
+  hook('PreToolUse', { tool_name = 'Edit', tool_use_id = 'x1', tool_input = { file_path = '/x/a' } })
+  hook('PostToolUse', { tool_name = 'Edit', tool_use_id = 'x1', tool_input = { file_path = '/x/a' }, tool_response = { structuredPatch = { { lines = { '+a', '+b' } } } } })
+  hook('Stop', {})
+  T.sleep(100)
+  assert(st.total > before, 'prompt, tool and turn earned XP')
+  -- a level up, then a promotion (new title) at level 2
+  T.sleep(300) -- let the game's own rules pay out first
+  combo.state = { n = 0, hits = 0, score = 0, last = 0, started = 0 }
+  local lv0 = st.level
+  xp.award(xp.need(st.level) - st.xp, 'test')
+  T.eq(st.level, lv0 + 1, 'leveled up')
+  T.eq(seen[#seen].d.level, lv0 + 1, 'up.level emitted')
+  T.eq(seen[#seen].d.new_title, xp.title(lv0 + 1), 'promoted (a new title every level up to 10)')
+  -- several levels in one go
+  xp.award(xp.need(st.level) - st.xp + xp.need(st.level + 1) + 5, 'test')
+  T.eq(st.level, lv0 + 3, 'multi level')
+  -- the combo multiplies XP (+10% per step)
+  combo.state = { n = 5, hits = 0, score = 0, last = vim.uv.now(), started = vim.uv.now() }
+  T.eq(xp.award(100, 'test'), 150, 'combo x5 gives +50%')
+  combo.state = { n = 0, hits = 0, score = 0, last = 0, started = 0 }
+  -- the sidebar shows it
+  require('up.sessions').open_sidebar()
+  require('up.sessions').render()
+  local side = table.concat(T.lines(require('up.sessions').side_buf), '\n')
+  assert(side:find('LV ' .. st.level .. ' ' .. vim.pesc(xp.title(st.level)), 1), 'sidebar level line')
+  assert(side:find('▰'), 'sidebar xp bar')
+  events.off('up.level', spy)
+  xp.sandbox(false)
+  T.note('need: L1 %d, L5 %d, L10 %d, L20 %d XP', xp.need(1), xp.need(5), xp.need(10), xp.need(20))
+end)
+
+T.test('xp: game rules pay XP, level ups get LEVEL UP / PROMOTED', function()
+  local xp, game, banner = require('up.xp'), require('up.game'), require('up.banner')
+  xp.sandbox(true)
+  local texts = {}
+  local orig = banner.show
+  banner.show = function(t, o) texts[#texts + 1] = t; return orig(t, o) end
+  local st = xp.state()
+  local t0 = st.total
+  require('up.events').emit({ src = 'up', sid = 'xp-g', kind = 'up.combo', d = { n = 5, score = 1 } })
+  T.sleep(200)
+  assert(st.total - t0 >= xp.RULE_XP.combo_5, 'combo x5 paid XP')
+  xp.award(xp.need(st.level) - st.xp, 'test')
+  T.wait(1500, function() return vim.tbl_contains(texts, 'LEVEL UP') and vim.tbl_contains(texts, 'PROMOTED') end, 'level up banners')
+  banner.show = orig
+  banner.clear()
+  xp.sandbox(false)
 end)
 
 T.test('telemetry: hooks arrive over HTTP; wrong token is rejected', function()
@@ -490,14 +567,17 @@ T.test('sidebar: live cards (busy spinner, NEEDS YOU, DONE) and finish alerts', 
   T.sleep(300)
   assert(side() ~= frame1, 'cards animate while busy')
   -- beta is current; alpha finishing in the background must alert
-  local n0 = #banner.toasts()
+  local made = {}
+  local orig_toast = banner.toast
+  banner.toast = function(text, o) made[#made + 1] = text; return orig_toast(text, o) end
   hook(a.id, 'PostToolUse', { tool_name = 'Bash', tool_use_id = 'q', tool_input = { command = 'make build' } })
   hook(a.id, 'Stop', {})
   T.sleep(100)
   assert(side():find('DONE'), 'done card')
+  banner.toast = orig_toast
   local found = false
-  for _, t in ipairs(banner.toasts()) do if t.text:find('alpha done') then found = true end end
-  assert(#banner.toasts() > n0 and found, 'done toast')
+  for _, t in ipairs(made) do if t:find('alpha done') then found = true end end
+  assert(found, 'done toast; toasts: ' .. table.concat(made, ' | '))
   for _, l in ipairs(T.lines(sessions.side_buf)) do T.out('       ' .. l) end
   sessions.switch(1)
   T.eq(stats.sessions[a.id].state, 'idle', 'viewing marks it seen')
@@ -689,7 +769,8 @@ T.test('demo: fake agents, alerts, banners, DAEMON, wingman, donut, dashboard, s
   local seen = { daemon = {}, banners = {}, toasts = {}, rolls = 0, donuts = 0 }
   local orig = { speak = head.speak, roll = wingman.roll, show = banner.show, toast = banner.toast, donut = programs.donut }
   head.speak = function(t, o) table.insert(seen.daemon, t); return orig.speak(t, o) end
-  wingman.roll = function(o) seen.rolls = seen.rolls + 1; return orig.roll(o) end
+  seen.roll_lines = {}
+  wingman.roll = function(o) seen.rolls = seen.rolls + 1; table.insert(seen.roll_lines, o and o.line); return orig.roll(o) end
   banner.show = function(t, o) table.insert(seen.banners, t); return orig.show(t, o) end
   banner.toast = function(t, o) table.insert(seen.toasts, t); return orig.toast(t, o) end
   programs.donut = function(o) seen.donuts = seen.donuts + 1; return orig.donut(o) end
@@ -702,7 +783,7 @@ T.test('demo: fake agents, alerts, banners, DAEMON, wingman, donut, dashboard, s
   T.note('toasts: %s', table.concat(seen.toasts, ' | '))
   T.eq(#seen.daemon, 3, 'DAEMON speeches (intro, permission, finale)')
   assert(seen.daemon[2]:find('terraform apply'), 'DAEMON names the command: ' .. seen.daemon[2])
-  T.eq(seen.rolls, 1, 'wingman roll')
+  assert(vim.tbl_contains(seen.roll_lines, 'THREE FOR THREE, ROOKIE!'), 'the finale wingman roll')
   T.eq(seen.donuts, 1, 'donut')
   local all = table.concat(seen.banners, '\n') .. '\n' .. table.concat(seen.toasts, '\n')
   for _, want in ipairs({ 'ULTRAPROMPT', 'GREEN', 'KILL STREAK', 'JACKPOT', 'BIG EDIT', 'COMBO ×3', 'needs you', 'approved infra', 'tests failed', 'demo over' }) do
@@ -737,7 +818,7 @@ T.test('demo 2 (chaos mode): every remaining effect fires', function()
   for k, v in pairs(game.fired) do if v > (before[k] or 0) then new[#new + 1] = k end end
   table.sort(new)
   T.note('ran %.0fs; fired: %s', (uv.now() - t0) / 1000, table.concat(new, ', '))
-  local want = { 'combo_3', 'combo_5', 'combo_8', 'combo_13', 'high_score', 'lazy_prompt', 'rage_prompt', 'polite', 'essay',
+  local want = { 'level_up', 'promoted', 'combo_3', 'combo_5', 'combo_8', 'combo_13', 'high_score', 'lazy_prompt', 'rage_prompt', 'polite', 'essay',
     'first_try', 'flawless', 'commit', 'push', 'pr_opened', 'new_file',
     'tilt', 'danger_command', 'huge_edit', 'monster_diff', 'demolition', 'big_turn', 'research_mode',
     'going_online', 'plan_ready', 'swarm', 'ctx_50', 'ctx_75', 'ctx_90', 'memory_wipe', 'interrupted', 'speedrun', 'triple_kill' }
