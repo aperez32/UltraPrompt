@@ -111,12 +111,15 @@ function M.new(opts)
   local buf = api.nvim_create_buf(true, false)
   local win = M.main_win()
   api.nvim_win_set_buf(win, buf)
-  local s = { id = id, buf = buf, cwd = cwd, name = opts.name or vim.fn.fnamemodify(cwd, ':t'), resumed = opts.resume ~= nil }
+  local s = { id = id, buf = buf, cwd = cwd, name = opts.name or vim.fn.fnamemodify(cwd, ':t'), resumed = opts.resume ~= nil,
+    claude = opts.cmd == nil, t0 = vim.uv.now() }
   api.nvim_win_call(win, function()
     s.job = vim.fn.jobstart(cmd, {
       term = true, cwd = cwd, env = env,
       on_exit = function(_, code)
+        if s.closing then return end -- closed on purpose: its card is already gone
         s.exited = true
+        events.emit({ src = 'up', kind = 'up.session_list', d = { exited = s.name } })
         s.exit_code = code
         local rec = stats.sessions[id]
         if rec then stats.set_state(rec, 'exited') end
@@ -131,14 +134,17 @@ function M.new(opts)
   M.by_id[id] = s
   M.cur = #M.list
   M.render()
+  events.emit({ src = 'up', kind = 'up.session_list', d = { added = s.name } })
   return s
 end
 
 function M.current() return M.list[M.cur] end
 
-function M.switch(i)
+-- opts.user: you pressed a key for it (counted by up.human)
+function M.switch(i, opts)
   local s = M.list[i]
   if not s then return end
+  local from = M.list[M.cur]
   local insert = api.nvim_get_mode().mode == 't'
   M.cur = i
   local win = M.main_win()
@@ -149,10 +155,11 @@ function M.switch(i)
   local rec = stats.sessions[s.id]
   if rec and rec.state == 'done' then stats.set_state(rec, 'idle') end
   M.render()
+  if opts and opts.user then require('up.human').switched(from and from.id, s.id) end
 end
 
-function M.next() if #M.list > 0 then M.switch(M.cur % #M.list + 1) end end
-function M.prev() if #M.list > 0 then M.switch((M.cur - 2) % #M.list + 1) end end
+function M.next(opts) if #M.list > 0 then M.switch(M.cur % #M.list + 1, opts) end end
+function M.prev(opts) if #M.list > 0 then M.switch((M.cur - 2) % #M.list + 1, opts) end end
 
 -- Text currently visible in a session's terminal.
 function M.screen(s)
@@ -168,6 +175,40 @@ end
 
 function M.index(s)
   for i, x in ipairs(M.list) do if x == s then return i end end
+end
+
+-- Close a session: end its process and remove its card. opts.force skips the
+-- "it's still working" question. -> true when closed.
+function M.close(s, opts)
+  opts = opts or {}
+  s = s or M.current()
+  if not s then return false end
+  local rec = stats.sessions[s.id]
+  local working = not s.exited and rec and (rec.state == 'busy' or rec.state == 'waiting')
+  if working and not opts.force and not require('up.app').confirmed('close', { s.name }) then return false end
+  local i = M.index(s)
+  s.closing = true
+  pcall(vim.fn.jobstop, s.job)
+  table.remove(M.list, i)
+  M.by_id[s.id] = nil
+  stats.sessions[s.id] = nil
+  -- show a neighbor (or an empty buffer) where it was, then drop its buffer
+  local win = M.main_win()
+  if #M.list > 0 then
+    M.cur = math.min(i, #M.list)
+    if api.nvim_win_get_buf(win) == s.buf then api.nvim_win_set_buf(win, M.list[M.cur].buf) end
+  else
+    M.cur = 0
+    if api.nvim_win_get_buf(win) == s.buf then api.nvim_win_set_buf(win, api.nvim_create_buf(true, true)) end
+  end
+  if api.nvim_buf_is_valid(s.buf) then pcall(api.nvim_buf_delete, s.buf, { force = true }) end
+  if #M.list > 0 and api.nvim_get_current_win() == win and api.nvim_get_mode().mode ~= 't' then
+    vim.cmd.startinsert()
+  end
+  M.render()
+  events.emit({ src = 'up', kind = 'up.session_list', d = { closed = s.name, age = vim.uv.now() - s.t0 } })
+  require('up.banner').toast('closed ' .. s.name .. (s.claude and ' · :UpResume brings it back' or ''), { kind = 'info', ms = 2500 })
+  return true
 end
 
 function M.close_all()

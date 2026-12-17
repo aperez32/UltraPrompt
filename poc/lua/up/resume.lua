@@ -100,11 +100,21 @@ function M.label(info)
 end
 
 -- Is some other claude process already running this session? (two writers
--- on one transcript would interleave). Best effort: look for its id on a
--- command line.
+-- on one transcript would interleave). Best effort: a claude command line
+-- launching this id (`--resume <id>` / `--session-id <id>`). A session
+-- started as plain `claude` can't be told apart this way.
 function M.in_use(id)
-  local r = vim.system({ 'pgrep', '-f', id }, { text = true }):wait(2000)
-  return r and r.code == 0 and (r.stdout or ''):find('%d') ~= nil
+  local r = vim.system({ 'ps', '-A', '-o', 'command=' }, { text = true }):wait(2000)
+  for line in ((r and r.stdout) or ''):gmatch('[^\n]+') do
+    -- a claude process with this id; not ULTRAPROMPT's own launcher or Neovim,
+    -- whose command lines can carry the id too (`ultraprompt --resume <id>`)
+    local launched = line:find('--resume ' .. id, 1, true) or line:find('--session-id ' .. id, 1, true) or line:find('-r ' .. id, 1, true)
+    if launched and line:find('%f[%w]claude%f[%W]') and not line:find('ultraprompt', 1, true)
+      and not line:find('nvim', 1, true) and not line:find('sh -c', 1, true) then
+      return true
+    end
+  end
+  return false
 end
 
 -- Open a session in ULTRAPROMPT.

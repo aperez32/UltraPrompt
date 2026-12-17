@@ -479,6 +479,129 @@ T.test('resume: the picker reads transcripts (head for cwd and prompt, tail for 
   fresh()
 end)
 
+
+T.test('achievements: unlock once from rules, counts, stats, levels and slots; pay XP; slide up; list', function()
+  local ach, events, xp = require('up.achievements'), require('up.events'), require('up.xp')
+  ach.sandbox(true)
+  xp.sandbox(true)
+  local got = {}
+  local function spy(e) got[#got + 1] = e.d.id end
+  events.on('up.achievement', spy)
+  local x0 = xp.state().total
+  ach.rule('tilt')
+  T.eq(got[#got], 'tilted', 'rule unlock')
+  assert(xp.state().total - x0 >= ach.RARITY.common.xp, 'paid XP')
+  for _ = 1, 3 do ach.rule('tilt') end
+  assert(not ach.unlocked('protilt'), 'count not reached yet')
+  ach.rule('tilt')
+  T.eq(got[#got], 'protilt', 'count unlock at 5')
+  local n = #got
+  ach.rule('tilt')
+  T.eq(#got, n, 'never twice')
+  ach.check_level(5)
+  assert(ach.unlocked('lv5') and not ach.unlocked('lv10'), 'level unlock')
+  events.emit({ src = 'up', kind = 'up.slot', d = { outcome = 'jackpot' } })
+  assert(ach.unlocked('seven'), 'slot unlock')
+  require('up.stats').store.alltime.prompts = math.max(1, require('up.stats').store.alltime.prompts)
+  ach.check_stats()
+  assert(ach.unlocked('hello'), 'stat unlock')
+  -- the box slides up from the bottom
+  local box
+  T.wait(2000, function()
+    for _, w in ipairs(api.nvim_list_wins()) do
+      local b = api.nvim_win_get_buf(w)
+      if table.concat(api.nvim_buf_get_lines(b, 0, -1, false), ' '):find('ACHIEVEMENT UNLOCKED') then box = w end
+    end
+    return box and api.nvim_win_get_height(box) == 4
+  end, 'unlock box at full height')
+  -- the list: unlocked starred, secret ones hidden
+  local lw = ach.toggle_list()
+  local text = table.concat(T.lines(api.nvim_win_get_buf(lw)), '\n')
+  assert(text:find('★ Tilted'), 'unlocked shows')
+  assert(text:find('☆ %?%?%?'), 'secret hidden')
+  assert(not text:find('Octopus'), 'secret name not revealed')
+  local have, total = ach.count()
+  T.note('%d/%d unlocked in the sandbox; %d achievements in all', have, total, #ach.LIST)
+  ach.toggle_list()
+  events.off('up.achievement', spy)
+  ach.sandbox(false)
+  xp.sandbox(false)
+end)
+
+
+T.test('app: Alt-q asks first while agents work; Alt-r saves Claude sessions and brings them back', function()
+  local app, sessions, stats, resume = require('up.app'), require('up.sessions'), require('up.stats'), require('up.resume')
+  fresh()
+  -- a "claude" session (fake binary) and a fake agent (not restored)
+  local c = sessions.new({ name = 'real', bin = 'sh', args = {} })
+  c.claude = true
+  local f = require('up.demo').fake({ name = 'fake' })
+  stats.set_state(stats.session(c.id), 'busy')
+  local toasts = {}
+  local orig = require('up.banner').toast
+  require('up.banner').toast = function(t, o) toasts[#toasts + 1] = t; return orig(t, o) end
+  local quit = false
+  local orig_cmd = vim.cmd
+  -- quitting while busy only warns
+  T.eq(#app.busy(), 1, 'one agent busy')
+  local origq = app.quit
+  T.eq(app.restart({ dry = true }), false, 'restart asks first while busy')
+  assert(toasts[#toasts]:find('real still working'), 'warning names the busy agent: ' .. tostring(toasts[#toasts]))
+  T.eq(app.restart({ dry = true }), true, 'a second press goes ahead')
+  require('up.banner').toast = orig
+  local saved = vim.json.decode(io.open(app.restart_file()):read('*a'))
+  T.eq(#saved.sessions, 1, 'only Claude sessions are saved')
+  T.eq(saved.sessions[1].id, c.id, 'with their id')
+  -- restore (in a fresh instance nothing is open yet): resume.open per saved session
+  sessions.close_all()
+  sessions.list, sessions.cur, sessions.by_id = {}, 0, {}
+  local opened = {}
+  local orig_open = resume.open
+  resume.open = function(info) opened[#opened + 1] = info.id; return { id = info.id } end
+  app.restore()
+  T.wait(2000, function() return app.restored ~= nil end, 'restore done')
+  resume.open = orig_open
+  T.eq(table.concat(opened, ','), c.id, 'resumed the saved session')
+  assert(not io.open(app.restart_file()), 'restart file consumed')
+  -- a session is "in use" only by a real claude process, not by our own launcher
+  assert(not resume.in_use('00000000-dead-beef-0000-000000000000'), 'unknown id not in use')
+  fresh()
+end)
+
+
+T.test('app: the workspace (your set of Claude sessions) is kept and Alt-c brings it back', function()
+  local app, sessions, resume = require('up.app'), require('up.sessions'), require('up.resume')
+  fresh()
+  os.remove(app.workspace_file())
+  sessions.open_sidebar()
+  local a = sessions.new({ name = 'one', bin = 'cat', args = {} })
+  local b = sessions.new({ name = 'two', bin = 'cat', args = {} })
+  local f = require('up.demo').fake({ name = 'fake' }) -- not a Claude session: not kept
+  sessions.switch(sessions.index(a))
+  app.save_workspace()
+  local ws = app.workspace()
+  T.eq(#ws.sessions, 2, 'two Claude sessions kept')
+  T.eq(ws.sessions[1].id .. ws.sessions[2].id, a.id .. b.id, 'in order')
+  assert(ws.sessions[1].current, 'which one was in front')
+  -- closing one updates the set
+  sessions.close(b, { force = true })
+  T.wait(1000, function() return #app.workspace().sessions == 1 end, 'set updated on close')
+  -- quitting with nothing open keeps the last set
+  sessions.close_all()
+  sessions.list, sessions.cur, sessions.by_id = {}, 0, {}
+  app.save_workspace({ keep_if_empty = true })
+  T.eq(#app.workspace().sessions, 1, 'empty quit keeps the set')
+  -- continue: every saved session is resumed
+  local opened = {}
+  local orig = resume.open
+  resume.open = function(info) opened[#opened + 1] = info.id; return nil end
+  app.continue()
+  T.wait(3000, function() return app.restored ~= nil end, 'continue done')
+  resume.open = orig
+  T.eq(table.concat(opened, ','), a.id, 'resumed the saved set')
+  fresh()
+end)
+
 T.test('telemetry: hooks arrive over HTTP; wrong token is rejected', function()
   local events = require('up.events')
   local telemetry = require('up.telemetry')
@@ -629,6 +752,77 @@ T.test('sidebar: live cards (busy spinner, NEEDS YOU, DONE) and finish alerts', 
 end)
 
 
+T.test('human: switching, typing, mashing, walking away and churn become events and effects', function()
+  fresh()
+  local human, game, events, sessions, stats, demo = require('up.human'), require('up.game'), require('up.events'), require('up.sessions'), require('up.stats'), require('up.demo')
+  local seen, wpm = {}, nil
+  local function spy(e) seen[e.kind] = (seen[e.kind] or 0) + 1; if e.kind == 'up.typing' then wpm = e.d.wpm end end
+  local kinds = { 'up.switch', 'up.switch_frenzy', 'up.ping_pong', 'up.grand_tour', 'up.watched_pot', 'up.typing',
+    'up.esc_spam', 'up.backspace', 'up.away', 'up.idle', 'up.churn' }
+  for _, k in ipairs(kinds) do events.on(k, spy) end
+  local before = vim.deepcopy(game.fired)
+  sessions.open_sidebar()
+  local a = demo.fake({ name = 'a' })
+  demo.fake({ name = 'b' })
+  demo.fake({ name = 'c' })
+  -- switches made by code (demos, resume) are not yours
+  sessions.switch(1)
+  sessions.switch(2)
+  T.sleep(50)
+  T.eq(seen['up.switch'], nil, 'only your switches count')
+  -- bounce between a (still working) and b with the real keys, then visit c
+  -- (set before each switch: the fake agents report their own state as they start)
+  for i = 1, 12 do
+    if i % 2 == 1 then stats.set_state(stats.sessions[a.id], 'busy') end
+    api.nvim_input(i % 2 == 1 and '<A-1>' or '<A-2>')
+    T.sleep(40)
+  end
+  api.nvim_input('<A-3>')
+  T.sleep(50)
+  T.eq(seen['up.switch'], 13, 'every key switch counted')
+  T.eq(seen['up.switch_frenzy'], 2, 'frenzy at 5 and 10')
+  -- type a prompt into c like a person, then mash Esc and Backspace
+  vim.cmd.startinsert()
+  T.wait(1000, function() return api.nvim_get_mode().mode == 't' end, 'terminal mode')
+  for ch in ('make the login page less ugly please'):gmatch('.') do api.nvim_input(ch); T.sleep(70) end
+  api.nvim_input('<CR>')
+  T.sleep(30)
+  api.nvim_input('<Esc><Esc><Esc><Esc>')
+  api.nvim_input(string.rep('<BS>', 20))
+  T.sleep(50)
+  vim.cmd.stopinsert()
+  -- away while an agent finishes; idle while one works (thresholds shortened)
+  local away_ms, idle_ms = human.AWAY_MS, human.IDLE_MS
+  human.AWAY_MS, human.IDLE_MS = 0, 0
+  human.focus(false)
+  events.emit({ src = 'up', sid = a.id, kind = 'up.turn_done', d = {} })
+  human.focus(true)
+  stats.set_state(stats.sessions[a.id], 'busy')
+  human.check_idle()
+  human.AWAY_MS, human.IDLE_MS = away_ms, idle_ms
+  -- opened and closed in a blink
+  sessions.close(demo.fake({ name = 'oops' }), { force = true })
+  T.sleep(300)
+  for _, k in ipairs(kinds) do events.off(k, spy) end
+  local missing = {}
+  for _, k in ipairs(kinds) do if not seen[k] then missing[#missing + 1] = k end end
+  assert(#missing == 0, 'no event: ' .. table.concat(missing, ', '))
+  T.note('typed at %d WPM', wpm)
+  assert(wpm >= 80 and wpm <= human.MAX_WPM, 'typing speed ' .. wpm)
+  local new = {}
+  for k, v in pairs(game.fired) do if v > (before[k] or 0) then new[#new + 1] = k end end
+  table.sort(new)
+  T.note('fired: %s', table.concat(new, ', '))
+  for _, want in ipairs({ 'channel_surfing', 'switch_frenzy', 'ping_pong', 'grand_tour', 'watched_pot', 'esc_spam',
+    'second_thoughts', 'back_at_desk', 'still_there', 'commitment_issues' }) do
+    assert(game.fired[want] and game.fired[want] > (before[want] or 0), 'did not fire: ' .. want)
+  end
+  assert((game.fired.fast_fingers or 0) + (game.fired.keyboard_warrior or 0) > (before.fast_fingers or 0) + (before.keyboard_warrior or 0), 'typing speed effect')
+  fresh()
+  T.sleep(2500) -- let banners settle
+end)
+
+
 T.test('movers: the metric moving fastest is the one that flashes', function()
   fresh()
   local movers = require('up.movers')
@@ -711,6 +905,32 @@ T.test('sessions: terminal buffers, sidebar, switching with keys', function()
     vim.cmd.stopinsert()
   sessions.close_all()
   sessions.list, sessions.cur = {}, 0
+end)
+
+
+T.test('sessions: Alt-x closes the current one (asks first while it works), card and process gone', function()
+  local sessions, stats = require('up.sessions'), require('up.stats')
+  fresh()
+  sessions.open_sidebar()
+  local a = sessions.new({ name = 'keep-me', cmd = { 'sh', '-c', 'exec cat' } })
+  local b = sessions.new({ name = 'close-me', cmd = { 'sh', '-c', 'exec cat' } })
+  local pid = vim.fn.jobpid(b.job)
+  stats.set_state(stats.session(b.id), 'busy')
+  T.eq(sessions.close(), false, 'busy: asks first')
+  T.eq(#sessions.list, 2, 'still there')
+  T.eq(sessions.close(), true, 'second press closes')
+  T.eq(#sessions.list, 1, 'one left')
+  T.eq(sessions.current(), a, 'switched to the neighbor')
+  T.eq(api.nvim_win_get_buf(sessions.main_win()), a.buf, 'neighbor shown')
+  assert(not api.nvim_buf_is_valid(b.buf), 'buffer gone')
+  T.wait(3000, function() return not require('up.reaper').alive(pid) end, 'process ended')
+  local side = table.concat(T.lines(sessions.side_buf), '\n')
+  assert(side:find('keep%-me') and not side:find('close%-me'), 'card gone')
+  -- an idle one closes straight away; the last one leaves an empty window
+  T.eq(sessions.close(), true, 'idle closes at once')
+  T.eq(#sessions.list, 0, 'none left')
+  vim.cmd.stopinsert()
+  fresh()
 end)
 
 T.test('keys: Shift-Enter reaches a program as a distinct key (kitty protocol)', function()
@@ -852,9 +1072,13 @@ T.test('demo 2 (chaos mode): every remaining effect fires', function()
   end
   local best = require('up.combo').records().best_score
   local t0 = uv.now()
+  local unlocked = 0
+  local function count_ach() unlocked = unlocked + 1 end
+  require('up.events').on('up.achievement', count_ach)
   local r = demo.run({ which = 2, speed = 0.5 })
   local ok, err = pcall(T.wait, 150000, function() return demo.running() == nil end, 'demo 2 to finish')
   slots.pull = orig_pull
+  require('up.events').off('up.achievement', count_ach)
   assert(ok, err)
   local new = {}
   for k, v in pairs(game.fired) do if v > (before[k] or 0) then new[#new + 1] = k end end
@@ -875,6 +1099,8 @@ T.test('demo 2 (chaos mode): every remaining effect fires', function()
   if not tokens then missing[#missing + 1] = 'token milestone' end
   assert(#missing == 0, 'did not fire: ' .. table.concat(missing, ', '))
   T.eq(table.concat(pulls, ','), 'triple,pair', 'slot pulls')
+  T.note('achievements unlocked in demo 2: %d', unlocked)
+  assert(unlocked >= 20, 'demo 2 unlocks plenty of achievements: ' .. unlocked)
   T.eq(require('up.combo').records().best_score, best, 'demo scoreboard is a sandbox')
   for _, s in ipairs(r.sessions) do assert(stats.sessions[s.id].b.turns >= 3, s.name .. ' worked') end
   require('up.dashboard').close()

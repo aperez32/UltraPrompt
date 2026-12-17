@@ -10,7 +10,7 @@ function M.setup(opts)
   vim.o.laststatus = 3
   vim.o.showmode = false
   vim.o.shortmess = vim.o.shortmess .. 'I'
-  vim.o.statusline = [[ ULTRAPROMPT ▸ %{get(b:, 'up_name', expand('%:t'))}%=Alt-j/k switch · Alt-s stats · Ctrl-\ Ctrl-n normal mode ]]
+  vim.o.statusline = [[ ULTRAPROMPT ▸ %{get(b:, 'up_name', expand('%:t'))}%=Alt-n new · Alt-x close · Alt-j/k switch · Alt-s stats · Alt-a achievements · Alt-r restart · Alt-q quit ]]
 
   local sessions = require('up.sessions')
   local telemetry = require('up.telemetry')
@@ -21,22 +21,38 @@ function M.setup(opts)
   stats.setup()
   require('up.alerts').setup()
   require('up.movers').setup()
+  require('up.human').setup()
   -- which hook events the installed Claude Code supports (probed in the background)
   pcall(vim.system, { 'claude', '--version' }, { text = true }, function(r)
     telemetry._version = r and r.stdout and r.stdout:match('(%d+%.%d+%.%d+)') or false
   end)
 
   if opts.claudecode ~= false then M.setup_claudecode() end
+  -- coming back from Alt-r: resume the sessions it saved
+  require('up.app').setup()
+  vim.api.nvim_create_autocmd('VimEnter', { once = true, callback = function()
+    vim.schedule(function()
+      require('up.app').restore()
+      vim.defer_fn(function() require('up.app').offer_continue() end, 2500)
+    end)
+  end })
 
   -- keys: Neovim's terminal model. In terminal mode every key goes to Claude
   -- except <C-\>; <C-\><C-n> is normal mode. Alt keys work from anywhere.
   local map = vim.keymap.set
-  map({ 'n', 't' }, '<A-j>', sessions.next, { desc = 'next session' })
-  map({ 'n', 't' }, '<A-k>', sessions.prev, { desc = 'prev session' })
-  for i = 1, 9 do map({ 'n', 't' }, '<A-' .. i .. '>', function() sessions.switch(i) end, { desc = 'session ' .. i }) end
+  local you = { user = true } -- switches you make count toward up.human
+  map({ 'n', 't' }, '<A-j>', function() sessions.next(you) end, { desc = 'next session' })
+  map({ 'n', 't' }, '<A-k>', function() sessions.prev(you) end, { desc = 'prev session' })
+  for i = 1, 9 do map({ 'n', 't' }, '<A-' .. i .. '>', function() sessions.switch(i, you) end, { desc = 'session ' .. i }) end
   map({ 'n', 't' }, '<A-s>', function() require('up.dashboard').toggle() end, { desc = 'telemetry dashboard' })
-  map('n', 'gt', sessions.next)
-  map('n', 'gT', sessions.prev)
+  map({ 'n', 't' }, '<A-a>', function() require('up.achievements').toggle_list() end, { desc = 'achievements' })
+  map({ 'n', 't' }, '<A-n>', function() sessions.open_sidebar(); sessions.new({}) end, { desc = 'new Claude session' })
+  map({ 'n', 't' }, '<A-x>', function() sessions.close() end, { desc = 'close the current session' })
+  map({ 'n', 't' }, '<A-c>', function() require('up.app').continue() end, { desc = 'continue the sessions from last time' })
+  map({ 'n', 't' }, '<A-q>', function() require('up.app').quit() end, { desc = 'quit ULTRAPROMPT' })
+  map({ 'n', 't' }, '<A-r>', function() require('up.app').restart() end, { desc = 'restart ULTRAPROMPT, sessions resume' })
+  map('n', 'gt', function() sessions.next(you) end)
+  map('n', 'gT', function() sessions.prev(you) end)
   map('n', '<CR>', 'i')
 
   -- live effects: every prompt pulses the UI and may pull the slot machine;
@@ -66,6 +82,11 @@ function M.setup(opts)
   cmd('UpDemo', function(a) require('up.demo').run({ which = a.args ~= '' and a.args or 1 }) end, { nargs = '?', complete = function() return { '1', '2' } end })
   cmd('UpResume', function(a) require('up.resume').command(a.args) end,
     { nargs = '?', desc = 'resume a Claude Code session here (picker, an id, or last)' })
+  cmd('UpContinue', function() require('up.app').continue() end, { desc = 'reopen the Claude sessions you had up last time' })
+  cmd('UpClose', function(a) sessions.close(nil, { force = a.bang }) end, { bang = true })
+  cmd('UpQuit', function(a) require('up.app').quit({ force = a.bang }) end, { bang = true })
+  cmd('UpRestart', function(a) require('up.app').restart({ force = a.bang }) end, { bang = true })
+  cmd('UpAchievements', function() require('up.achievements').toggle_list() end, {})
   cmd('UpSlots', function(a) require('up.slots').pull({ outcome = a.args ~= '' and a.args or nil }) end,
     { nargs = '?', complete = function() return { 'jackpot', 'triple', 'pair', 'near', 'loss' } end })
   cmd('UpStats', function() require('up.dashboard').toggle() end, {})

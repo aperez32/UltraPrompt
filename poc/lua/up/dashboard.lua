@@ -86,6 +86,8 @@ function M.lines()
   local xp = require('up.xp')
   local xs = xp.state()
   lines[#lines + 1] = string.format(' LV %d %s · %s/%s XP · today +%s XP', xs.level, xp.title(xs.level), n(xs.xp), n(xp.need(xs.level)), n(xp.today()))
+  local got, total = require('up.achievements').count()
+  lines[#lines + 1] = string.format(' achievements %d/%d (Alt-a)', got, total)
   local hot = movers.top('today')
   if hot then
     put(lines, spots, { ' ▲ hottest: ', { hot.key, hot.label .. ' ' .. hot.text }, string.format(' in %ds · %.1f× normal', movers.WINDOW, hot.heat) })

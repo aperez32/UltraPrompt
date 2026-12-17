@@ -143,6 +143,14 @@ M.effects = {
     notes[#notes + 1] = { 2093, 0.45 }
     return seq(notes, square, 0.22)
   end,
+  achieve = function() -- a two-note console chime with a sparkle
+    local out = seq({ { 1319, 0.09 }, { 1976, 0.32 } }, sine, 0.3)
+    local ph = 0
+    for i, v in ipairs(synth(0.25, function(_, p) ph = ph + 3951 / RATE; return sine(ph) * 0.08 * (1 - p) end)) do
+      out[i] = (out[i] or 0) + v
+    end
+    return out
+  end,
   thud = function()
     local ph = 0
     return synth(0.15, function(_, p) ph = ph + 70 / RATE; return sine(ph) * 0.35 * (1 - p) ^ 2 end)

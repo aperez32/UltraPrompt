@@ -11,14 +11,22 @@ poc/ultraprompt --demo    # demo 1, the workday: fake agents, no tokens, its own
 poc/ultraprompt --demo2   # demo 2, chaos mode
 ```
 
-Commands: `:UpClaude [dir]` (new Claude session), `:UpResume [id|last]` (continue an existing one here), `:UpStats` (telemetry dashboard),
+Commands: `:UpClaude [dir]` (new Claude session), `:UpResume [id|last]` (continue an existing one here), `:UpContinue` (all of last time's), `:UpClose[!]`, `:UpStats` (telemetry dashboard),
 `:UpDemo [1|2]` (the demos, see below), `:UpFake [name]` (a free fake agent session),
 `:UpHead [text]` (DAEMON speaks), `:UpRoll` (wingman), `:UpBanner [text]` (a random style), `:UpFlash`,
 `:UpDonut`, `:UpSound [name]`.
-Keys (work inside Claude too): `<A-j>`/`<A-k>` next/prev session, `<A-1>`..`<A-9>` jump,
-`<A-s>` dashboard; `gt`/`gT` in normal mode; `<C-\><C-n>` leaves terminal mode.
+Keys (work inside Claude too): `<A-n>` new Claude session, `<A-j>`/`<A-k>` next/prev session,
+`<A-1>`..`<A-9>` jump, `<A-x>` close the current session (ends it, removes its card; asks
+again while it works), `<A-c>` continue the sessions you had up last time, `<A-s>` dashboard,
+`<A-a>` achievements, `<A-q>` quit (asks again while agents work), `<A-r>` restart in place
+(Claude sessions come back via `--resume`; for picking up code changes); `gt`/`gT` in normal mode; `<C-\><C-n>` leaves terminal mode.
 
 ## Bring a session in
+
+`poc/ultraprompt --continue` (or Alt-c / `:UpContinue`) reopens the whole set of
+Claude sessions you had up last time, in order, with the same one in front.
+The set is saved whenever sessions open, close or exit, and on quit (quitting
+with none open keeps the previous set); a plain start offers it.
 
 `:UpResume` (or `poc/ultraprompt --resume`) lists your recent Claude Code
 sessions from `~/.claude/projects` (newest first, with project and title) and
@@ -73,6 +81,12 @@ effects by tier, each rule with a cooldown, using the tactics in
   Touched Grass Once. Level and bar sit at the top of the sidebar with "+N XP"
   rising off it; LEVEL UP banners, PROMOTED stamps with a wingman radio call,
   and DAEMON at levels 5, 10 and 20. Demos level up on a throwaway progression
+- **achievements** (`achievements.lua`): 59, unlocked once and kept, in four
+  rarities (common 25 XP, rare 75, epic 200, legendary 500), from game rules
+  (some after N times), all-time counters, levels and slot outcomes. A
+  console-style box slides up from the bottom with a chime; legendary ones
+  also get a LEGENDARY banner and coins; secret ones show as ??? until earned.
+  Alt-a / `:UpAchievements` lists them
 - **juice** (`juice.lua`): numbers rising off session cards, coin showers and
   confetti on a see-through layer, float shake, impact flashes, a rising tick
   per tool call

@@ -26,6 +26,10 @@ M.RULE_XP = {
   triple_kill = 100, double_kill = 40, big_turn = 40, marathon = 60, monster_diff = 80, huge_edit = 40,
   swarm = 40, memory_wipe = 30, combo_5 = 50, combo_8 = 80, combo_13 = 150, combo_21 = 300, all_clear = 30,
   speedrun = 20, plan_ready = 15, tilt = 5, rage_prompt = 1, lazy_prompt = 1,
+  -- you, in the app: easy to do on purpose, so they pay little
+  channel_surfing = 2, switch_frenzy = 3, cant_decide = 3, pacing = 3, ping_pong = 3, grand_tour = 10,
+  watched_pot = 2, staring_contest = 3, fast_fingers = 5, keyboard_warrior = 20, hunt_and_peck = 2,
+  esc_spam = 1, second_thoughts = 1, back_at_desk = 5, still_there = 0, commitment_issues = 1,
 }
 M.DEFAULT_RULE = 15
 

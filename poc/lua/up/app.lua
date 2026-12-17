@@ -1,0 +1,186 @@
+-- Quitting and restarting ULTRAPROMPT, and closing a session.
+--
+--   Alt-x  close the current session: end its process and remove its card
+--          (asks first if it's mid-turn or waiting on you). A Claude
+--          session's transcript stays, so :UpResume can bring it back.
+--   Alt-q  quit. If an agent is mid-turn or waiting on you, it asks first
+--          (Alt-q again within 3s).
+--   Alt-r  restart in place: the open Claude sessions are saved, ULTRAPROMPT
+--          exits with RESTART_CODE, the poc/ultraprompt launcher starts it
+--          again, and the new instance resumes each session (claude --resume
+--          keeps the conversation). For picking up code changes.
+
+local api = vim.api
+local uv = vim.uv
+local M = {}
+
+M.RESTART_CODE = 75
+M.CONFIRM_MS = 3000
+
+function M.restart_file() return vim.fn.stdpath('state') .. '/restart.json' end
+
+-- sessions still working: { names }
+function M.busy()
+  local stats, out = require('up.stats'), {}
+  for _, s in ipairs(require('up.sessions').list) do
+    local rec = stats.sessions[s.id]
+    if not s.exited and rec and (rec.state == 'busy' or rec.state == 'waiting') then out[#out + 1] = s.name end
+  end
+  return out
+end
+
+local armed = {}
+local KEYS = { quit = 'Alt-q', restart = 'Alt-r', close = 'Alt-x' }
+-- true when it is fine to go ahead (nothing busy, or asked twice).
+-- busy: names of the agents in the way (default: every busy session)
+function M.confirmed(what, busy)
+  busy = busy or M.busy()
+  if #busy == 0 then return true end
+  local now = uv.now()
+  if armed[what] and now - armed[what] < M.CONFIRM_MS then armed[what] = nil; return true end
+  armed[what] = now
+  require('up.banner').toast(string.format('%s still working · %s again to %s', table.concat(busy, ', '),
+    KEYS[what] or what, what), { kind = 'warn', ms = M.CONFIRM_MS })
+  return false
+end
+local confirmed = M.confirmed
+
+local function exit(code)
+  pcall(require('up.events').flush)
+  pcall(require('up.stats').save)
+  if code and code ~= 0 then vim.cmd('cquit ' .. code) else vim.cmd('qall!') end
+end
+
+function M.quit(opts)
+  opts = opts or {}
+  if not opts.force and not confirmed('quit') then return false end
+  exit(0)
+  return true
+end
+
+-- The Claude sessions to bring back after a restart (fake agents and other
+-- programs are left out).
+function M.snapshot()
+  local sessions = require('up.sessions')
+  local out = {}
+  for i, s in ipairs(sessions.list) do
+    if s.claude and not s.exited then
+      out[#out + 1] = { id = s.id, cwd = s.cwd, name = s.name, current = i == sessions.cur }
+    end
+  end
+  return out
+end
+
+function M.restart(opts)
+  opts = opts or {}
+  if not opts.force and not confirmed('restart') then return false end
+  local f = io.open(M.restart_file(), 'w')
+  if f then f:write(vim.json.encode({ at = os.time(), sessions = M.snapshot() })); f:close() end
+  if opts.dry then return true end
+  exit(M.RESTART_CODE)
+  return true
+end
+
+-- Resume a list of saved sessions ({ id, cwd, name, current }), one after
+-- another. The previous instance's claude processes may still be shutting
+-- down, so each gets up to ~6s to let go of its transcript.
+-- what: 'restarted' | 'continued' (for the toast)
+function M.resume_all(list, what)
+  local resume, sessions = require('up.resume'), require('up.sessions')
+  local n, cur = 0, nil
+  M.restored = nil
+  M.restoring_workspace = true -- don't record a half-restored set
+  local function open(i, tries)
+    local x = list[i]
+    if not x then
+      M.restoring_workspace = false
+      M.save_workspace({ keep_if_empty = true })
+      if cur then sessions.switch(sessions.index(cur)) end
+      if n > 0 then require('up.banner').toast(string.format('%s · %d session%s back', what, n, n == 1 and '' or 's'), { kind = 'info' }) end
+      M.restored = n
+      return
+    end
+    if sessions.by_id[x.id] then return open(i + 1, 0) end -- already open here
+    if resume.in_use(x.id) and tries < 12 then
+      return vim.defer_fn(function() open(i, tries + 1) end, 500)
+    end
+    local s = resume.open({ id = x.id, cwd = x.cwd, title = x.name })
+    if s then
+      n = n + 1
+      if x.current then cur = s end
+    end
+    open(i + 1, 0)
+  end
+  open(1, 0)
+  return #list
+end
+
+-- On startup: resume the sessions a restart left (if it was just now).
+function M.restore()
+  local path = M.restart_file()
+  local f = io.open(path, 'r')
+  if not f then return 0 end
+  local ok, d = pcall(vim.json.decode, f:read('*a'))
+  f:close()
+  os.remove(path)
+  if not ok or type(d) ~= 'table' or os.time() - (d.at or 0) > 120 then return 0 end
+  M.restarting = true
+  return M.resume_all(d.sessions or {}, 'restarted')
+end
+
+-- ---- the workspace: the set of Claude sessions you had up --------------------------------------
+
+function M.workspace_file() return vim.fn.stdpath('state') .. '/workspace.json' end
+
+-- Remember the open Claude sessions. Called whenever the set changes and on
+-- quit; quitting with none open keeps the last set (opts.keep_if_empty).
+function M.save_workspace(opts)
+  opts = opts or {}
+  if M.restoring_workspace then return end -- don't record a half-restored set
+  local list = M.snapshot()
+  if #list == 0 and opts.keep_if_empty then return end
+  local f = io.open(M.workspace_file(), 'w')
+  if f then f:write(vim.json.encode({ at = os.time(), sessions = list })); f:close() end
+end
+
+function M.workspace()
+  local f = io.open(M.workspace_file(), 'r')
+  if not f then return nil end
+  local ok, d = pcall(vim.json.decode, f:read('*a'))
+  f:close()
+  return ok and type(d) == 'table' and d or nil
+end
+
+-- :UpContinue / Alt-c / poc/ultraprompt --continue
+function M.continue()
+  local ws = M.workspace()
+  local list = ws and ws.sessions or {}
+  if #list == 0 then
+    require('up.banner').toast('no sessions from last time', { kind = 'info' })
+    return 0
+  end
+  require('up.sessions').open_sidebar()
+  return M.resume_all(list, 'continued')
+end
+
+-- On a plain start: mention the set waiting from last time.
+function M.offer_continue()
+  if M.restarting or #require('up.sessions').list > 0 then return end
+  local ws = M.workspace()
+  local n = ws and ws.sessions and #ws.sessions or 0
+  if n == 0 then return end
+  local ago = os.time() - (ws.at or 0)
+  local when = ago < 3600 and (math.floor(ago / 60) .. 'm ago') or ago < 86400 and (math.floor(ago / 3600) .. 'h ago') or (math.floor(ago / 86400) .. 'd ago')
+  require('up.banner').toast(string.format('%d session%s from last time (%s) · Alt-c to continue', n, n == 1 and '' or 's', when), { kind = 'info', ms = 8000 })
+end
+
+function M.setup()
+  if M._setup then return end
+  M._setup = true
+  local events = require('up.events')
+  -- keep the workspace current as sessions come and go
+  events.on('up.session_list', function() M.save_workspace() end)
+  vim.api.nvim_create_autocmd('VimLeavePre', { callback = function() M.save_workspace({ keep_if_empty = true }) end })
+end
+
+return M

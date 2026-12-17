@@ -261,6 +261,7 @@ function M.pull(opts)
   if b.credits < M.BET then
     b.credits = b.credits + 100
     b.bailouts = b.bailouts + 1
+    require('up.events').emit({ src = 'up', kind = 'up.slot', d = { outcome = 'bailout' } })
     banner.toast('BAILOUT! the house spots you 100 credits', { kind = 'warn' })
   end
   b.credits = b.credits - M.BET
@@ -316,6 +317,7 @@ function M.pull(opts)
     b.biggest = math.max(b.biggest, st.payout)
     if outcome == 'jackpot' then b.jackpots = b.jackpots + 1 end
     save()
+    require('up.events').emit({ src = 'up', kind = 'up.slot', d = { outcome = outcome, payout = st.payout } })
     local hold = 1800
     if outcome == 'jackpot' then
       hold = 3200

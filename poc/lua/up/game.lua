@@ -32,9 +32,10 @@ local function fire(name, fn)
   if #M.log > 200 then table.remove(M.log, 1) end
   local okk, err = pcall(fn)
   if not okk then vim.notify('ultraprompt game (' .. name .. '): ' .. tostring(err), vim.log.levels.WARN) end
-  -- every notable event pays XP
+  -- every notable event pays XP and counts toward achievements
   local xp = require('up.xp')
   xp.award(xp.RULE_XP[name] or xp.DEFAULT_RULE, name)
+  require('up.achievements').rule(name)
 end
 
 local function pick(t) return t[math.random(#t)] end
@@ -337,6 +338,104 @@ local function sessions_rules()
   open_seen = n
 end
 
+-- ---- K. the human (up.human) -----------------------------------------------------------------
+
+-- every switch ticks, higher the faster you go; the card you land on shows the count
+local function switch_tick(e)
+  local n = e.d.n or 1
+  sound.play('tick' .. math.min(16, n * 2))
+  if n >= 3 then juice.popup_session(e.sid, '⇄ ×' .. n, n >= 8 and 'bad' or 'info') end
+end
+
+M.FRENZY = {
+  { 'channel_surfing', function(n) juice.popup('CHANNEL SURFING', { hl = 'info' }); sound.play('spin') end },
+  { 'switch_frenzy', function(n)
+    big('SWITCH FRENZY', n .. ' switches in 10s', 'streak', 1500, 2, 'glitch')
+    juice.shake(300)
+    flash.strobe(nil, 2)
+  end },
+  { 'cant_decide', function(n)
+    big("CAN'T DECIDE", n .. ' switches · pick one', 'alarm', 1800, 3, 'slam')
+    require('up.wingman').roll({ line = 'PICK ONE, ROOKIE! THEY CAN SEE YOU PANICKING!' })
+  end },
+  { 'pacing', function(n)
+    if require('up.head').is_open() or require('up.demo').running() then return big('PACING', n .. ' switches', 'boom', nil, 3, 'fire') end
+    require('up.head').speak(n .. ' switches. You are not supervising my machines. You are pacing the hallway, insect.')
+  end },
+}
+local function frenzy_rules(e)
+  local f = M.FRENZY[e.d.step]
+  if f then fire(f[1], function() f[2](e.d.n) end) end
+end
+
+local PONG_BANNER = 12 -- long rallies get a banner too
+local function ping_pong(e)
+  if not ok('ping_pong', 8000) then return end
+  fire('ping_pong', function()
+    juice.popup_session(e.d.a, 'PING', 'gold')
+    vim.defer_fn(function() juice.popup_session(e.d.b, 'PONG', 'gold') end, 250)
+    sound.play('blip')
+    if e.d.n >= PONG_BANNER then big('PING PONG', string.format('%s ⇄ %s · ×%d', name_of(e.d.a), name_of(e.d.b), e.d.n), 'combo', 1400, 2, 'slide') end
+  end)
+end
+
+local function grand_tour(e)
+  if not ok('grand_tour', 30000) then return end
+  fire('grand_tour', function() big('GRAND TOUR', 'checked on all ' .. e.d.n .. ' agents', 'coin', 1400, 2, 'stamp', 'info'); juice.coins({ n = 10 + e.d.n * 3 }) end)
+end
+
+local function watched_pot(e)
+  if e.d.n >= 12 then
+    fire('staring_contest', function() big('STARING CONTEST', name_of(e.sid) .. ' is winning', 'womp', 1600, 2, 'neon') end)
+  else
+    fire('watched_pot', function() banner.toast('a watched agent never finishes · ' .. name_of(e.sid), { kind = 'info' }) end)
+  end
+end
+
+local function typing(e)
+  local wpm = e.d.wpm
+  if wpm >= 120 then
+    fire('keyboard_warrior', function() big('KEYBOARD WARRIOR', wpm .. ' WPM', 'streak', 1500, 2, 'fire'); juice.burst({ n = 25 }) end)
+  elseif wpm >= 80 then
+    fire('fast_fingers', function() juice.popup_session(e.sid, '⌨ ' .. wpm .. ' WPM', 'gold'); sound.play('coin') end)
+  elseif wpm < 20 and e.d.chars >= 40 then
+    fire('hunt_and_peck', function() juice.popup_session(e.sid, 'HUNT & PECK · ' .. wpm .. ' WPM', 'info') end)
+  end
+end
+
+local function esc_spam()
+  if not ok('esc_spam', 5000) then return end
+  fire('esc_spam', function() juice.impact('#ff0033'); juice.popup('ESC ESC ESC ESC', { hl = 'bad' }); sound.play('thud') end)
+end
+
+local function backspace(e)
+  if not ok('second_thoughts', 10000) then return end
+  local cur = require('up.sessions').current()
+  fire('second_thoughts', function() juice.popup_session(cur and cur.id, 'SECOND THOUGHTS', 'info') end)
+end
+
+local function away(e)
+  local mins = math.floor(e.d.ms / 60000)
+  if e.d.done > 0 then
+    fire('back_at_desk', function()
+      big('WELCOME BACK', string.format('gone %dm · %d agent%s finished without you', mins, e.d.done, e.d.done == 1 and '' or 's'), 'coin', 2000, 2, 'neon')
+    end)
+  else
+    fire('back_at_desk', function() banner.toast(string.format('back after %dm', mins), { kind = 'info' }) end)
+  end
+end
+
+local function idle(e)
+  fire('still_there', function()
+    banner.toast(string.format('are you still there? · %d agent%s working for you', e.d.busy, e.d.busy == 1 and '' or 's'), { kind = 'warn', ms = 6000 })
+    sound.play('blip')
+  end)
+end
+
+local function churn(e)
+  fire('commitment_issues', function() banner.toast(string.format('COMMITMENT ISSUES · %s lasted %ds', e.d.name, math.floor(e.d.ms / 1000)), { kind = 'warn' }); sound.play('womp') end)
+end
+
 -- ---- XP and levels ----------------------------------------------------------------------------
 
 -- "+N XP" popups, batched so a burst of tool calls is one number
@@ -385,6 +484,7 @@ function M.setup()
   M._setup = true
   combo.setup()
   require('up.xp').setup()
+  require('up.achievements').setup()
   on('up.xp', xp_gain)
   on('up.level', level_up)
   -- where you stand, a moment after startup (unfinished business, TACTICS.md #16)
@@ -418,6 +518,18 @@ function M.setup()
       fire('scary_ask', function() juice.impact('#ff0033'); banner.toast('⚠ ' .. name_of(e.sid) .. ' wants to run: ' .. cmd, { kind = 'alert', ms = 7000 }) end)
     end
   end)
+  -- you, in the app (up.human)
+  on('up.switch', switch_tick)
+  on('up.switch_frenzy', frenzy_rules)
+  on('up.ping_pong', ping_pong)
+  on('up.grand_tour', grand_tour)
+  on('up.watched_pot', watched_pot)
+  on('up.typing', typing)
+  on('up.esc_spam', esc_spam)
+  on('up.backspace', backspace)
+  on('up.away', away)
+  on('up.idle', idle)
+  on('up.churn', churn)
   on('StatusLine', status_rules)
   on('api_request', money_rules)
   on('up.surge', function(e)

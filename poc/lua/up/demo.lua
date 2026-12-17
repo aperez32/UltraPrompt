@@ -202,7 +202,8 @@ local function start(opts)
   local r = { queue = {}, sessions = {}, asked = {}, subs = {}, busy = false, cleanup = {} }
   -- demos level up from scratch (LV 1, bar at 20%) without touching your real level
   require('up.xp').sandbox(true)
-  table.insert(r.cleanup, function() require('up.xp').sandbox(false) end)
+  require('up.achievements').sandbox(true)
+  table.insert(r.cleanup, function() require('up.xp').sandbox(false); require('up.achievements').sandbox(false) end)
   run = r
   function r.on(kind, fn)
     events.on(kind, fn)
