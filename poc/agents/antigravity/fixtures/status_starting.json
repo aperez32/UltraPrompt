@@ -1,0 +1,24 @@
+{
+  "agent_state": "authenticating",
+  "transcript_path": "/home/user/.gemini/antigravity/brain/.system_generated/logs/transcript.jsonl",
+  "session_id": "",
+  "context_window": {
+    "total_output_tokens": 0,
+    "remaining_percentage": 0,
+    "context_window_size": 0,
+    "total_input_tokens": 0,
+    "used_percentage": 0
+  },
+  "cwd": "/workspace/project",
+  "version": "1.5.32",
+  "conversation_id": "",
+  "product": "antigravity",
+  "sandbox": {
+    "enabled": false
+  },
+  "terminal_width": 80,
+  "workspace": {
+    "current_dir": "/workspace/project",
+    "project_dir": "/workspace/project"
+  }
+}

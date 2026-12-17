@@ -120,7 +120,10 @@ function M.new(opts)
   end)
   vim.b[buf].up_session = id
   vim.b[buf].up_name = s.name
-  stats.session(id)
+  -- a resumed session may still carry 'exited' from its last run here; it's
+  -- alive again (some CLIs send nothing until the first prompt)
+  local rec = stats.session(id)
+  if opts.resume and rec.state == 'exited' then stats.set_state(rec, 'idle') end
   table.insert(M.list, s)
   M.by_id[id] = s
   M.cur = #M.list

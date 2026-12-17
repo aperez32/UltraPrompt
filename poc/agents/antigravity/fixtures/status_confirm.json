@@ -1,39 +1,50 @@
 {
-  "cwd": "/workspace/project",
-  "session_id": "6b1f0f9e-1111-4c2d-9e0a-5f3c2a7b8d01",
-  "conversation_id": "6b1f0f9e-1111-4c2d-9e0a-5f3c2a7b8d01",
-  "conversation_title": "Fix the cache",
-  "transcript_path": "/home/user/.gemini/antigravity-cli/brain/6b1f0f9e-1111-4c2d-9e0a-5f3c2a7b8d01/.system_generated/logs/transcript.jsonl",
-  "model": {
-    "id": "Gemini 3.6 Flash (Medium)",
-    "display_name": "Gemini 3.6 Flash (Medium)",
-    "effort": "medium"
-  },
+  "plan_tier": "Antigravity Starter Quota",
   "workspace": {
-    "current_dir": "/workspace/project",
-    "project_dir": "/workspace/project"
+    "project_dir": "/workspace/project",
+    "current_dir": "/workspace/project"
   },
-  "version": "1.5.32",
-  "context_window": {
-    "total_input_tokens": 88244,
-    "total_output_tokens": 61074,
-    "context_window_size": 1048576,
-    "used_percentage": 14.24,
-    "remaining_percentage": 85.76,
-    "current_usage": {
-      "input_tokens": 63382,
-      "output_tokens": 346,
-      "cache_creation_input_tokens": 0,
-      "cache_read_input_tokens": 20857
-    }
-  },
-  "exceeds_200k_tokens": false,
-  "product": "antigravity",
-  "agent_state": "tool_use",
+  "email": "someone@example.com",
+  "terminal_width": 200,
   "sandbox": {
     "enabled": false
   },
-  "terminal_width": 160,
-  "email": "someone@example.com",
-  "tool_confirmation_pending": true
+  "session_id": "4f5fcbe9-7f49-44d8-aacd-066218b0f418",
+  "model": {
+    "display_name": "Gemini 4 Hydrogen (Low)",
+    "effort": "low",
+    "id": "Gemini 4 Hydrogen (Low)"
+  },
+  "transcript_path": "/home/user/.gemini/antigravity/brain/4f5fcbe9-7f49-44d8-aacd-066218b0f418/.system_generated/logs/transcript.jsonl",
+  "version": "1.5.32",
+  "cwd": "/workspace/project",
+  "exceeds_200k_tokens": false,
+  "product": "antigravity",
+  "quota": {
+    "gemini-weekly": {
+      "reset_time": "2026-12-24T22:18:57Z",
+      "reset_in_seconds": 604648,
+      "remaining_fraction": 0.9792
+    }
+  },
+  "conversation_title": "Run Shell Command And Create File",
+  "context_window": {
+    "used_percentage": 3.1310546875,
+    "context_window_size": 1048576,
+    "total_input_tokens": 16031,
+    "total_output_tokens": 1139,
+    "remaining_percentage": 96.8689453125,
+    "current_usage": {
+      "cache_creation_input_tokens": 0,
+      "input_tokens": 11907,
+      "output_tokens": 65,
+      "cache_read_input_tokens": 0
+    }
+  },
+  "agent_state": "tool_use",
+  "conversation_id": "4f5fcbe9-7f49-44d8-aacd-066218b0f418",
+  "tool_confirmation_pending": true,
+  "vcs": {
+    "type": "git"
+  }
 }

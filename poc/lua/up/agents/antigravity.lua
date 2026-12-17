@@ -24,7 +24,17 @@
 --
 -- agy's hook events: SessionStart, PreInvocation (before each model call),
 -- PostInvocation, PreToolUse, PostToolUse, Stop. There is no prompt hook: the
--- first PreInvocation of a turn carries the prompt as lastUserInput.
+-- first PreInvocation of a turn (invocationNum 0) carries the prompt as
+-- lastUserInput.
+--
+-- Checked live with agy 1.5.32 (fixtures in agents/antigravity/fixtures are
+-- recorded from it): the added hook folder needs no trust prompt of its own
+-- (only the project folder gets agy's usual one); SessionStart comes with the
+-- first prompt, not at launch, and not at all for a resumed conversation;
+-- PreToolUse fires before agy asks to approve a command, and the status line
+-- then says agent_state = tool_use with tool_confirmation_pending = true; a
+-- failed command is a PostToolUse whose result says "exited with code N" (its
+-- error field stays empty); the status line carries no cost.
 
 local uv = vim.uv
 local M = { name = 'antigravity', label = 'Antigravity', bin = 'agy' }

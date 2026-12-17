@@ -12,7 +12,8 @@
 --           hook, the project's included). The hash is Codex's own recipe:
 --           sha256 of the normalized hook as sorted, compact JSON. (Any `-c`
 --           also makes Codex run without its shared background server, which
---           it notes as a startup warning.)
+--           it notes as a startup warning: a footer badge, not a dialog.)
+--           Checked against real models (0.178): no review prompt, hooks fire.
 --   tokens  the PostModelRequest hook carries token_usage per model call, so
 --           we turn it into `api_request` and need no OpenTelemetry at all
 --           (Codex's OTel is chatty, has no session id and logs tool output).
@@ -96,8 +97,10 @@ function M.env() return {} end
 
 -- ---- hooks -> Claude Code's vocabulary --------------------------------------------
 
--- Codex already reports shell commands as Bash. Its other tools, renamed to
--- the Claude tool that does the same job.
+-- Codex already reports shell commands as Bash (also the ones a model in code
+-- mode runs from its JS `exec` tool: hooks see the nested calls, never
+-- `exec` itself). Its other tools, renamed to the Claude tool that does the
+-- same job.
 M.TOOLS = { update_plan = 'TodoWrite', spawn_agent = 'Task', view_image = 'Read' }
 
 -- An apply_patch envelope -> the files it touches and structuredPatch-like
@@ -165,9 +168,13 @@ function M.exec_result(path, call_id)
   return type(item) == 'table' and item or nil
 end
 
+-- What a sandbox refusal prints (macOS Seatbelt, Linux Landlock / bwrap).
+M.DENIED = { 'Operation not permitted', 'Read%-only file system', 'Permission denied' }
+
 -- Did a PostToolUse fail, and with which exit code? Codex has no failure
 -- event. apply_patch answers "Exit code: N ..."; for shell calls we ask the
--- rollout.
+-- rollout. A command the sandbox refused gets no finished item there at all
+-- (seen with real models, 0.178): then its output is all we have.
 function M.failed(p)
   local r = p.tool_response
   if type(r) == 'string' then
@@ -180,6 +187,11 @@ function M.failed(p)
     if item then
       local code = tonumber(item.exit_code)
       return (code ~= nil and code ~= 0) or item.status == 'failed', code, item.duration
+    end
+    if type(r) == 'string' then
+      for _, pat in ipairs(M.DENIED) do
+        if r:find(pat) then return true, nil end
+      end
     end
   end
   return false

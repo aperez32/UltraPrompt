@@ -12,11 +12,16 @@
 --           never touched.
 --   turns   the interactive CLI runs beforeSubmitPrompt / stop /
 --           afterAgentResponse only when ~/.cursor/hooks.json or the
---           project's hooks.json has them, never for plugin hooks. So prompts
---           and turn ends come from its transcript instead, which we follow
---           (see "watching" below). If a later version does run them for
---           plugins, the hooks win and the transcript stops reporting turns.
+--           project's hooks.json has them, never for plugin hooks (seen live
+--           on 2026.12.15: sessionStart, pre/postToolUse(Failure),
+--           afterFileEdit and sessionEnd arrive; those three never do). So
+--           prompts and turn ends come from its transcript instead, which we
+--           follow (see "watching" below). If a later version does run them
+--           for plugins, the hooks win and the transcript stops reporting
+--           turns. sessionStart fires for a new chat only, not on --resume.
 --   otel    none: the CLI exports no OpenTelemetry of its own.
+--   model   don't pass --model in opts.args lightly: the CLI saves it as the
+--           user's default model (~/.cursor/cli-config.json).
 --   store   <config>/chats/<md5 of cwd>/<id>/meta.json (title, cwd,
 --           hasConversation) next to its store.db; <config> is
 --           $CURSOR_CONFIG_DIR, $XDG_CONFIG_HOME/cursor or ~/.cursor.
@@ -29,10 +34,14 @@
 -- structuredPatch on the PostToolUse. Payloads carry the user's email and
 -- workspace roots; only the fields the app uses are passed on.
 --
--- No hook says "waiting for you" (no Notification / PermissionRequest step).
--- Cursor's own signal is a desktop notification ("Cursor needs your input",
--- OSC 9/777/99) sent only while its terminal is unfocused; M.osc() reads it,
--- and M.PROMPTS are its approval questions, for reading the screen.
+-- No hook says "waiting for you" (no Notification / PermissionRequest step),
+-- and preToolUse runs before the approval question, not after it. So the
+-- transcript watcher also reads the bottom of the session's terminal: one of
+-- M.PROMPTS there is a PermissionRequest for the open tool call; the call's
+-- postToolUse(Failure) ends the wait. Cursor's desktop notification ("Cursor
+-- needs your input", OSC 9/777/99, sent only while its terminal is unfocused;
+-- not seen in a Neovim terminal) is read by M.osc(), for whoever wires
+-- TermRequest up.
 
 local uv = vim.uv
 local M = { name = 'cursor', label = 'Cursor', bin = 'cursor-agent' }
@@ -223,15 +232,18 @@ function store.find(id)
   return nil
 end
 
--- Is another cursor-agent process running this chat? Best effort: one
--- launched with this id. Its launcher keeps the name `cursor-agent` in argv[0].
+-- Is a cursor-agent process (ours from before a restart, or the user's own)
+-- running this chat? Best effort: one launched with this id. The CLI keeps
+-- `cursor-agent` as argv[0] ('/opt/homebrew/bin/cursor-agent --disable-sigusr1
+-- ... index.js --resume <id> --plugin-dir .../ultraprompt'), so the program
+-- name is what counts: Neovim, shells and our launcher can carry the id too.
 function store.in_use(id)
   local r = vim.system({ 'ps', '-A', '-o', 'command=' }, { text = true }):wait(2000)
   for line in ((r and r.stdout) or ''):gmatch('[^\n]+') do
     local launched = line:find('--resume ' .. id, 1, true) or line:find('--resume=' .. id, 1, true)
-      or line:find('--new-session-id ' .. id, 1, true)
-    if launched and line:find('cursor-agent', 1, true) and not line:find('ultraprompt', 1, true)
-      and not line:find('nvim', 1, true) and not line:find('sh -c', 1, true) then
+      or line:find('--new-session-id ' .. id, 1, true) or line:find('--new-session-id=' .. id, 1, true)
+    local prog = vim.fs.basename(line:match('^%S+') or '')
+    if launched and (prog == 'cursor-agent' or (prog == 'node' and line:find('cursor-agent', 1, true))) then
       return true
     end
   end
@@ -240,17 +252,24 @@ end
 
 -- ---- watching the transcript (prompts and turn ends) ------------------------------
 --
--- The CLI appends one JSON line per message ({role, message}) and
--- {"type":"turn_ended","status":...} when a turn ends. We poll its size
--- twice a second and read only what was added.
+-- The CLI writes one JSON line per message ({role, message}) and, when a turn
+-- ends, {"type":"turn_ended","status":...}. It doesn't only append: at times
+-- (a resumed chat's first prompt, some new turns) it rewrites the whole file
+-- from its store, and a turn_ended line lasts only until the next rewrite.
+-- So lines are counted, not just bytes: w.msgs message lines, and w.ends
+-- turn_ended lines after the last of them, have been reported. w.offset is
+-- where the w.at-th message line ends; reading resumes there (turn_ended lines
+-- after it are read again, and skipped by count). If the byte before it is no
+-- longer a line end, the file was rewritten some other way: count from the
+-- top. We poll its size twice a second.
 
 M.POLL_MS = 500
-M._watch = {}   -- session id -> { path, cwd, offset, partial, timer, t0, seen }
+M._watch = {}   -- session id -> { path, cwd, offset, at, msgs, ends, size, timer, t0, seen, asking }
 M._hooked = {}  -- session ids whose own beforeSubmitPrompt / stop hooks fire
 
-local function emit(sid, kind, raw)
+local function emit(sid, kind, raw, src)
   local events = require('up.events')
-  events.emit({ src = 'transcript', sid = sid, agent = M.name, kind = kind, raw = raw, d = events.slim_hook(raw) })
+  events.emit({ src = src or 'transcript', sid = sid, agent = M.name, kind = kind, raw = raw, d = events.slim_hook(raw) })
 end
 
 local TURN_END = { success = 'Stop', error = 'StopFailure', aborted = 'Interrupt' }
@@ -268,49 +287,89 @@ function M.transcript_events(d)
   return {}
 end
 
-local function read_new(w, sid)
+-- Read what changed; quiet: just learn where the file is (nothing reported).
+local function read_new(w, sid, quiet)
   local st = uv.fs_stat(w.path)
-  if not st then return end
-  if st.size < w.offset then w.offset, w.partial = 0, '' end -- rewritten from scratch
-  if st.size == w.offset then return end
+  if not st or st.size == w.size then return end
   local f = io.open(w.path, 'r')
   if not f then return end
-  f:seek('set', w.offset)
-  local chunk = f:read('*a') or ''
-  f:close()
-  w.offset = w.offset + #chunk
-  local text = w.partial .. chunk
-  local last = text:match('.*\n()') or 1
-  w.partial = text:sub(last)
-  if M._hooked[sid] then return end
-  for line in text:sub(1, last - 1):gmatch('[^\n]+') do
-    local d = decode(line)
-    for _, e in ipairs(d and M.transcript_events(d) or {}) do emit(sid, e.kind, e.raw) end
+  local from, m, k = w.offset, w.at, 0
+  if from > 0 then
+    f:seek('set', from - 1)
+    if f:read(1) ~= '\n' then from, m = 0, 0 end
   end
+  f:seek('set', from)
+  local text = f:read('*a') or ''
+  f:close()
+  w.size = st.size
+  local report = not quiet and not M._hooked[sid]
+  -- complete lines only: a half-written last line is read again next time
+  for line, after in text:gmatch('([^\n]*)\n()') do
+    local d = decode(line)
+    local new = false
+    if d and d.type == 'turn_ended' then
+      k = k + 1
+      new = m > w.msgs or (m == w.msgs and k > w.ends)
+    elseif d and d.role then
+      m, k = m + 1, 0
+      w.offset, w.at = from + after - 1, m
+      new = m > w.msgs
+    end
+    if new and report then
+      for _, e in ipairs(M.transcript_events(d)) do emit(sid, e.kind, e.raw) end
+    end
+  end
+  -- never lower the counts (a rewrite caught half-way would report it all again)
+  if m > w.msgs then w.msgs, w.ends = m, k
+  elseif m == w.msgs then w.ends = math.max(w.ends, k) end
 end
 
--- Stop when the session is gone (or never showed up).
+-- An approval question at the bottom of the session's terminal: it waits for
+-- you. Reported once per question, for the tool call that asked.
+M.SCREEN_LINES = 25
+local function read_screen(w, sid, s)
+  local buf = s and s.buf
+  if not buf or not vim.api.nvim_buf_is_valid(buf) then return end
+  local n = vim.api.nvim_buf_line_count(buf)
+  local asking = M.asking(vim.api.nvim_buf_get_lines(buf, math.max(0, n - M.SCREEN_LINES), n, false))
+  if asking and not w.asking then
+    local open = M._open[sid] or {}
+    local call = open[#open] or {}
+    emit(sid, 'PermissionRequest', { tool_name = call.tool_name, tool_input = call.tool_input, tool_use_id = call.tool_use_id }, 'screen')
+  end
+  w.asking = asking
+end
+
+-- The live session (nil: gone, or never showed up). Stops the watch then.
 local function alive(w, sid)
   local sessions = package.loaded['up.sessions']
   local s = sessions and sessions.by_id[sid]
   if s then w.seen = true end
-  if w.seen then return s ~= nil and not s.exited end
-  return uv.now() - w.t0 < 10000
+  if w.seen then return s ~= nil and not s.exited and s or nil end
+  return uv.now() - w.t0 < 10000 and {} or nil
 end
 
 -- Follow session s's transcript from its current end (a resumed chat's old
 -- turns aren't replayed). s = { id, cwd }; path overrides where it is.
-function M.watch(s, path)
+-- moved: the watch it replaces (same session, the file is elsewhere): what it
+-- reported isn't reported again.
+function M.watch(s, path, moved)
   if not s.id or not s.cwd then return end
   M.unwatch(s.id)
   path = path or store.transcript(s.id, s.cwd)
-  local st = uv.fs_stat(path)
-  local w = { path = path, cwd = s.cwd, offset = st and st.size or 0, partial = '', t0 = uv.now(), timer = uv.new_timer() }
+  local w = { path = path, cwd = s.cwd, offset = 0, at = 0, msgs = 0, ends = 0, t0 = uv.now(), timer = uv.new_timer() }
+  if moved then
+    w.msgs, w.ends, w.seen = moved.msgs, moved.ends, moved.seen
+  else
+    read_new(w, s.id, true)
+  end
   M._watch[s.id] = w
   w.timer:start(M.POLL_MS, M.POLL_MS, vim.schedule_wrap(function()
     if M._watch[s.id] ~= w then return end
-    if not alive(w, s.id) then return M.unwatch(s.id) end
+    local live = alive(w, s.id)
+    if not live then return M.unwatch(s.id) end
     read_new(w, s.id)
+    read_screen(w, s.id, live)
   end))
 end
 
@@ -332,6 +391,7 @@ M.TOOLS = {
 
 M._calls = {}  -- session id -> tool_use_id -> Claude tool name
 M._edits = {}  -- session id -> file_path -> structuredPatch, from afterFileEdit
+M._open = {}   -- session id -> PreToolUse raws not finished yet, oldest first (what an approval is about)
 
 local function per(t, sid)
   t[sid] = t[sid] or {}
@@ -344,9 +404,10 @@ local function input_of(p)
   return type(input) == 'table' and input or {}
 end
 
+-- Shell calls carry cwd = '' (the workspace); others carry none.
 local function abs(path, p)
   if path:sub(1, 1) == '/' then return path end
-  local base = p.cwd or (type(p.workspace_roots) == 'table' and p.workspace_roots[1]) or vim.fn.getcwd()
+  local base = p.cwd ~= '' and p.cwd or (type(p.workspace_roots) == 'table' and p.workspace_roots[1]) or vim.fn.getcwd()
   return base .. '/' .. path
 end
 
@@ -405,15 +466,21 @@ local function tool_event(kind, p, sid)
     duration_ms = tonumber(p.duration) or tonumber(p.duration_ms) }
   if kind == 'PreToolUse' then
     if p.tool_use_id then per(M._calls, sid)[p.tool_use_id] = name end
+    table.insert(per(M._open, sid), raw)
     return { { kind = kind, raw = raw } }
   end
   if p.tool_use_id then per(M._calls, sid)[p.tool_use_id] = nil end
+  local open = per(M._open, sid)
+  for i = #open, 1, -1 do
+    if open[i].tool_use_id == p.tool_use_id then table.remove(open, i) end
+  end
   if kind == 'PostToolUseFailure' then
     raw.error, raw.is_interrupt = p.error_message, p.is_interrupt
     return { { kind = kind, raw = raw } }
   end
   if name == 'Bash' then
-    -- a command that exits non-zero is still a "success" to Cursor
+    -- Cursor reports a non-zero exit as postToolUseFailure (error_message =
+    -- its stderr); an exitCode in a postToolUse is checked all the same
     local res = shell_result(p.tool_output)
     raw.tool_response = { stdout = res.output, exit_code = res.exitCode }
     local code = tonumber(res.exitCode)
@@ -462,7 +529,7 @@ H.stop = function(p, sid)
 end
 H.sessionEnd = function(_, sid)
   M.unwatch(sid)
-  M._calls[sid], M._edits[sid], M._hooked[sid] = nil, nil, nil
+  M._calls[sid], M._edits[sid], M._hooked[sid], M._open[sid] = nil, nil, nil, nil
   return { { kind = 'SessionEnd', raw = {} } }
 end
 
@@ -470,10 +537,10 @@ function M.normalize(p, req)
   if type(p) ~= 'table' then return {} end
   local headers = req and req.headers or {}
   local sid = headers['x-up-session'] or p.session_id or '?'
-  -- hooks outside tool calls name the transcript; trust that over our guess
+  -- most hooks name the transcript; trust that over our guess
   local w = M._watch[sid]
   if w and type(p.transcript_path) == 'string' and p.transcript_path ~= w.path then
-    M.watch({ id = sid, cwd = w.cwd }, p.transcript_path)
+    M.watch({ id = sid, cwd = w.cwd }, p.transcript_path, w)
   end
   local fn = H[p.hook_event_name or headers['x-up-event']]
   return fn and fn(p, sid) or {}
@@ -481,7 +548,8 @@ end
 
 -- ---- what's on screen -------------------------------------------------------------
 
--- Cursor's approval questions (from its UI), for reading the terminal.
+-- Cursor's approval questions (from its UI; 'Run this command?' seen live,
+-- under the command and above its "(y)" / "(esc or n)" choices).
 M.PROMPTS = {
   'Run this command?', 'Run this command outside the sandbox?', 'Delete this file?', 'Read this file?',
   'Allow this web fetch?', 'Allow this web search?',

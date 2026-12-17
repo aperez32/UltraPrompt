@@ -397,6 +397,9 @@ end
 T.test('slots: every outcome lands as arranged (near miss, LDW, anticipation, credits)', function()
   local slots = require('up.slots')
   local b = slots.bank()
+  -- earlier tests send prompts, and any prompt may pull the machine on its own
+  -- (slots.maybe): let a pull still spinning finish, or ours is refused
+  T.wait(15000, function() return not slots.is_open() end, 'an earlier pull to finish')
   for _, outcome in ipairs({ 'jackpot', 'triple', 'pair', 'near', 'loss' }) do
     local c0 = b.credits
     local st = slots.pull({ outcome = outcome, speed = 0.15 })
@@ -1051,8 +1054,9 @@ T.test('sidebar: live cards (busy spinner, NEEDS YOU, DONE) and finish alerts', 
   banner.toast = function(text, o) made[#made + 1] = text; return orig_toast(text, o) end
   hook(a.id, 'PostToolUse', { tool_name = 'Bash', tool_use_id = 'q', tool_input = { command = 'make build' } })
   hook(a.id, 'Stop', {})
-  T.sleep(100)
-  assert(side():find('DONE'), 'done card')
+  -- beta is waiting, so the sidebar redraws on its 125ms animation tick rather
+  -- than on every event: give DONE a frame or two to appear
+  T.wait(1000, function() return side():find('DONE') end, 'done card')
   banner.toast = orig_toast
   local found = false
   for _, t in ipairs(made) do if t:find('alpha done') then found = true end end

@@ -1,18 +1,19 @@
 {
-  "cwd": "/workspace/project",
-  "conversationId": "ec33ebf9-0cba-4100-8142-c61503f6c587",
-  "rootConversationId": "ec33ebf9-0cba-4100-8142-c61503f6c587",
-  "workspacePaths": [
-    "/workspace/project"
-  ],
-  "transcriptPath": "~/.gemini/antigravity-cli/brain/ec33ebf9-0cba-4100-8142-c61503f6c587/.system_generated/logs/transcript.jsonl",
-  "artifactDirectoryPath": "~/.gemini/antigravity-cli/brain/ec33ebf9-0cba-4100-8142-c61503f6c587",
-  "modelName": "gemini-3.6-flash-medium",
-  "lastUserInput": "Run the tests and fix the cache",
-  "hookEventName": "Stop",
-  "executionNum": 0,
-  "terminationReason": "ERROR",
+  "modelName": "gemini-4-hydrogen-low",
+  "lastUserInput": "Run the shell command: ls -la. Then create hello.py containing two lines: print(1) and print(2).",
+  "artifactDirectoryPath": "/home/user/.gemini/antigravity-cli/brain/4f5fcbe9-7f49-44d8-aacd-066218b0f418",
   "error": "model unavailable",
-  "fullyIdle": true,
-  "continuationActive": false
+  "continuationActive": false,
+  "executionNum": 0,
+  "transcriptPath": "/home/user/.gemini/antigravity-cli/brain/4f5fcbe9-7f49-44d8-aacd-066218b0f418/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": [
+    "/workspace/project",
+    "/home/user/.local/state/ultraprompt/agents/antigravity/workspace"
+  ],
+  "conversationId": "4f5fcbe9-7f49-44d8-aacd-066218b0f418",
+  "hookEventName": "Stop",
+  "cwd": "/workspace/project",
+  "terminationReason": "ERROR",
+  "rootConversationId": "4f5fcbe9-7f49-44d8-aacd-066218b0f418",
+  "fullyIdle": true
 }

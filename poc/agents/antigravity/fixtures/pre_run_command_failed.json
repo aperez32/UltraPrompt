@@ -1,0 +1,24 @@
+{
+  "modelName": "gemini-4-hydrogen-low",
+  "lastUserInput": "In hello.py change print(2) to print(3). Then run the shell command: cat missing.txt",
+  "cwd": "/workspace/project",
+  "transcriptPath": "/home/user/.gemini/antigravity-cli/brain/4f5fcbe9-7f49-44d8-aacd-066218b0f418/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": [
+    "/workspace/project",
+    "/home/user/.local/state/ultraprompt/agents/antigravity/workspace"
+  ],
+  "toolCall": {
+    "id": "call_13363196769700614782",
+    "name": "run_command",
+    "args": {
+      "CommandLine": "cat missing.txt",
+      "toolSummary": "Read missing.txt",
+      "WaitMsBeforeAsync": 5000
+    }
+  },
+  "hookEventName": "PreToolUse",
+  "artifactDirectoryPath": "/home/user/.gemini/antigravity-cli/brain/4f5fcbe9-7f49-44d8-aacd-066218b0f418",
+  "stepIdx": 8,
+  "rootConversationId": "4f5fcbe9-7f49-44d8-aacd-066218b0f418",
+  "conversationId": "4f5fcbe9-7f49-44d8-aacd-066218b0f418"
+}

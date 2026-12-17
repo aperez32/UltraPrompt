@@ -170,6 +170,81 @@ T.test('codex: store lists rollouts from CODEX_HOME (titles, cwd filter, no sub-
   holder:kill(9)
 end)
 
+-- A real session (codex 0.178, gpt-6-luna, `-s read-only`, ChatGPT login):
+-- echo + a sandbox-refused write; an approved apply_patch (Add) + `ls` of a
+-- missing file; quit, `codex resume`, an approved Update + a refused touch;
+-- then Esc on an approval. The model works in code mode: its one `exec` tool
+-- runs JS that calls exec_command / apply_patch, and the hooks report those
+-- nested calls. The rollout is trimmed to what the adapter reads.
+T.test('codex: a recorded real-model session (approvals, sandbox refusals, resume, Esc)', function()
+  local LIVE_ID = '01a28615-ae99-7532-b1bf-0e82196842d5'
+  local live = tmp .. '/live/rollout-2026-12-17T17-18-17-' .. LIVE_ID .. '.jsonl'
+  write(live, (read(FIX .. '/live-rollout.jsonl'):gsub('/tmp/up%-codex%-proj', proj)))
+  local info = codex.store.read(live, {})
+  T.eq(info.id, LIVE_ID, 'id from session_meta'); T.eq(info.cwd, proj, 'cwd')
+  T.eq(info.first, 'Run the shell command: echo hi. Then create notes.txt containing the line one.', 'first typed prompt')
+  T.eq(info.sub, false, 'a user thread')
+  local item = codex.exec_result(live, 'exec-bc43abff-6242-4ce2-aad1-d673b0ac3a09')
+  T.eq(item and item.exit_code, 1, 'ls exit code'); T.eq(item.status, 'failed', 'ls status')
+  T.eq(codex.exec_result(live, 'exec-30a7bc84-126e-457e-8e2c-d44a267154ca'), nil, 'a refused command has no finished item')
+
+  stats.setup()
+  tel.start()
+  local ours = 'codex-live-1'
+  local env = { UP_URL = server.url(''), UP_TOKEN = server.token, UP_SESSION = ours }
+  local lines = vim.split(vim.trim(read(FIX .. '/live-hooks.jsonl')), '\n')
+  local function upto(event, n)
+    n = n or 1
+    while #lines > 0 do
+      local x = vim.json.decode(table.remove(lines, 1))
+      local body = vim.json.encode(x.payload):gsub('%$ROLLOUT', live):gsub('%$CWD', proj)
+      write(tmp .. '/payload.json', body)
+      T.sh('cat ' .. vim.fn.shellescape(tmp .. '/payload.json') .. ' | ' .. tel.hook_shim('codex', x.event), env)
+      if x.event == event then
+        n = n - 1
+        if n == 0 then return end
+      end
+    end
+  end
+  local s
+  upto('SessionStart')
+  T.wait(2000, function() s = stats.sessions[ours]; return s end, 'session from the hook')
+  T.eq(codex.store.codex_id(ours), LIVE_ID, 'paired with Codex\'s id')
+  upto('Stop')
+  T.wait(2000, function() return s.state == 'done' end, 'turn 1 done')
+  local b = s.b
+  T.eq(b.tools, 2, 'echo + printf'); T.eq(b.tool_fail, 1, 'the sandbox refused the write')
+  T.eq(s.last.name, 'Bash', 'last tool'); T.eq(s.last.ok, false, 'refused -> failed')
+  assert(tostring(s.last.error):find('Operation not permitted', 1, true), 'refusal text: ' .. tostring(s.last.error))
+  upto('PermissionRequest')
+  T.wait(2000, function() return s.state == 'waiting' end, 'waiting on the approval')
+  T.eq(s.waiting_for, 'Write', 'a new file (apply_patch Add)')
+  upto('Stop')
+  T.wait(2000, function() return s.state == 'done' end, 'turn 2 done')
+  T.eq(b.by_tool.Write.n, 1, 'Write'); T.eq(b.tool_fail, 2, 'ls failed')
+  assert(tostring(s.last.error):find('exit 1', 1, true), 'exit code from the rollout: ' .. tostring(s.last.error))
+  upto('SessionEnd')
+  T.wait(2000, function() return s.state == 'exited' end, 'quit')
+  upto('SessionStart')
+  T.wait(2000, function() return s.state == 'idle' end, 'resumed')
+  T.eq(codex.store.codex_id(ours), LIVE_ID, 'resume keeps Codex\'s id')
+  upto('PermissionRequest')
+  T.wait(2000, function() return s.state == 'waiting' and s.waiting_for == 'Edit' end, 'waiting on an Update -> Edit')
+  upto('Stop')
+  T.wait(2000, function() return s.state == 'done' end, 'turn 3 done')
+  T.eq(b.by_tool.Edit.n, 1, 'Edit'); T.eq(b.tool_fail, 3, 'refused touch failed')
+  upto('PermissionRequest')
+  T.wait(2000, function() return s.state == 'waiting' end, 'waiting again')
+  upto('Interrupt')
+  T.wait(2000, function() return s.state == 'idle' end, 'Esc on the approval interrupts the turn')
+  T.wait(2000, function() return b.api == 10 end, 'every model call')
+  T.eq(b.prompts, 4, 'prompts'); T.eq(b.tools, 6, 'tools'); T.eq(b.bash, 4, 'shell calls')
+  T.eq(b.added, 2, 'lines added'); T.eq(b.removed, 0, 'lines removed'); T.eq(b.files, 1, 'one file')
+  T.eq(b.perm_asks, 3, 'approvals'); T.eq(b.interrupts, 1, 'interrupt')
+  T.eq(b.tok_in, 13311, 'uncached input'); T.eq(b.tok_cache_read, 114972, 'cached input'); T.eq(b.tok_out, 619, 'output')
+  T.eq(b.cost, 0, 'no cost: Codex reports none')
+end)
+
 T.test('codex: apply_patch -> files and +/- hunks; shell exit codes from the rollout', function()
   local files, hunks, created = codex.parse_patch(table.concat({
     '*** Begin Patch', '*** Update File: a.lua', '@@', ' x', '-y', '+z', '*** Add File: b.lua', '+1', '+2',

@@ -1,6 +1,9 @@
 -- The Antigravity CLI (agy) adapter, without agy: launch command, hook file,
 -- recorded hook / status-line payloads posted the way agy posts them, and the
 -- conversation store on a fixture database.
+-- Fixtures were recorded from agy 1.5.32 (gemini-4-hydrogen-low) run through
+-- ULTRAPROMPT, paths and email scrubbed. Derived from recorded ones, for events
+-- the probe didn't produce: stop_canceled, stop_error, sub_*, pre_ask_question.
 -- Run: UP_TEST_APP=ultraprompt-test-antigravity poc/tests/run agent_antigravity
 local T = dofile(vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h') .. '/lib.lua')
 local tmp = vim.fn.tempname()
@@ -15,6 +18,8 @@ local stats = require('up.stats')
 local server = require('up.server')
 local A = agents.get('antigravity')
 stats.persist = false
+-- the id map from an earlier run of this suite (same state dir) would leak in
+os.remove(A.dir() .. '/ids.json')
 
 local FIX = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h') .. '/agents/antigravity/fixtures'
 local function fixture(name)
@@ -103,22 +108,28 @@ T.test('antigravity: the status line alone drives a session when no hook arrives
   stats.setup()
   A.hooks_seen = false
   local sid = 'agy-status-only'
-  status('status_working', sid)
+  -- agy starting up: no conversation yet, nothing happens
+  status('status_starting', sid)
   local rec
-  T.wait(5000, function() rec = stats.sessions[sid]; return rec and rec.state == 'busy' end, 'busy')
+  T.wait(5000, function() rec = stats.sessions[sid]; return rec ~= nil end, 'status seen')
+  T.eq(rec.b.prompts, 0, 'no turn while starting')
+  T.eq(A.conversation_of(sid), nil, 'no conversation id yet')
+  status('status_working', sid)
+  T.wait(5000, function() return rec.state == 'busy' end, 'busy')
   T.eq(rec.b.prompts, 1, 'a turn started')
-  T.eq(rec.ctx, 14.24, 'context window')
-  T.eq(rec.model, 'Gemini 3.6 Flash (Medium)', 'model')
+  T.eq(rec.ctx, 3.0083984375, 'context window')
+  T.eq(rec.model, 'Gemini 4 Hydrogen (Low)', 'model')
   status('status_confirm', sid)
   T.wait(5000, function() return rec.state == 'waiting' end, 'waiting on a confirmation')
   T.eq(rec.b.perm_asks, 1, 'permission ask counted')
   status('status_idle', sid)
   T.wait(5000, function() return rec.state == 'done' end, 'done')
   T.eq(rec.b.turns, 1, 'turn counted')
-  T.eq(A.conversation_of(sid), '6b1f0f9e-1111-4c2d-9e0a-5f3c2a7b8d01', 'conversation id learned')
+  T.eq(A.conversation_of(sid), '4f5fcbe9-7f49-44d8-aacd-066218b0f418', 'conversation id learned')
 end)
 
-T.test('antigravity: hook payloads become prompts, tools, diffs, tests and turns', function()
+T.test('antigravity: hook payloads become prompts, tools, diffs, failures and turns', function()
+  -- two real turns, in the order agy sent them
   stats.setup()
   local sid = 'agy-hooks'
   hook('session_start', sid)
@@ -126,31 +137,41 @@ T.test('antigravity: hook payloads become prompts, tools, diffs, tests and turns
   local rec
   T.wait(5000, function() rec = stats.sessions[sid]; return rec and rec.b.prompts == 1 end, 'prompt')
   T.eq(rec.state, 'busy', 'busy')
-  T.eq(rec.model, 'gemini-3.6-flash-medium', 'model from SessionStart')
-  hook('pre_invocation', sid) -- the next model call in the same turn
+  T.eq(rec.model, 'gemini-4-hydrogen-low', 'model from SessionStart')
   hook('pre_run_command', sid)
   T.wait(5000, function() return rec.tool and rec.tool.name == 'Bash' end, 'running a command')
-  T.eq(rec.tool.summary, 'npm test', 'its command')
+  T.eq(rec.tool.summary, 'ls -la', 'its command')
   hook('post_run_command', sid)
-  hook('pre_edit_file', sid)
-  hook('post_edit_file', sid)
   hook('pre_write_file', sid)
   hook('post_write_file', sid)
-  hook('post_run_command_failed', sid)
+  hook('pre_invocation_next', sid) -- the next model call in the same turn
   hook('stop', sid)
-  T.wait(5000, function() return rec.state == 'done' end, 'done')
+  T.wait(5000, function() return rec.state == 'done' end, 'first turn done')
   T.eq(rec.b.prompts, 1, 'one prompt for many model calls')
+  T.eq(rec.b.added, 2, 'new file: its lines added')
+  -- turn 2: an edit, then a command that fails
+  hook('pre_invocation', sid)
+  T.wait(5000, function() return rec.state == 'busy' end, 'second turn')
+  hook('pre_edit_file', sid)
+  hook('post_edit_file', sid)
+  hook('pre_run_command_failed', sid)
+  hook('post_run_command_failed', sid)
+  hook('pre_invocation_next', sid)
+  hook('stop', sid)
+  T.wait(5000, function() return rec.b.turns == 2 end, 'second turn done')
+  T.eq(rec.state, 'done', 'done')
+  T.eq(rec.b.prompts, 2, 'prompts')
   T.eq(rec.b.tools, 4, 'tools')
   T.eq(rec.b.bash, 2, 'shell commands')
-  T.eq(rec.b.tests, 2, 'test runs'); T.eq(rec.b.tests_pass, 1, 'passed'); T.eq(rec.b.tests_fail, 1, 'failed (exit 1)')
-  T.eq(rec.b.tool_fail, 1, 'failed tool')
-  T.eq(rec.b.files, 2, 'files touched')
-  T.eq(rec.b.added, 2 + 3, 'lines added (edit + new file)')
+  T.eq(rec.b.tool_fail, 1, 'failed command (exit 1)')
+  T.eq(rec.b.by_tool.Bash.fail, 1, 'the failure is the Bash one')
+  T.eq(rec.b.tests, 0, 'no test runs')
+  T.eq(rec.b.files, 1, 'one file touched (written, then edited)')
+  T.eq(rec.b.added, 2 + 1, 'lines added (new file + edit)')
   T.eq(rec.b.removed, 1, 'lines removed')
   T.eq(rec.b.by_tool.Edit.n, 1, 'edit_file -> Edit')
   T.eq(rec.b.by_tool.Write.n, 1, 'write_file -> Write')
-  T.eq(rec.b.turns, 1, 'turn')
-  T.eq(A.conversation_of(sid), 'ec33ebf9-0cba-4100-8142-c61503f6c587', 'conversation id learned')
+  T.eq(A.conversation_of(sid), '4f5fcbe9-7f49-44d8-aacd-066218b0f418', 'conversation id learned')
   T.eq(A.store.find(sid), nil, 'nothing on disk for it')
 end)
 
@@ -226,10 +247,11 @@ end)
 T.test("antigravity: in_use asks agy's own conversations list", function()
   local fake = tmp .. '/fake-agy'
   local f = assert(io.open(fake, 'w'))
-  f:write('#!/bin/sh\ncat <<EOF\nSaved conversations: 2 (total 2 MB)\n\n'
-    .. 'ID                                    SIZE     MODIFIED          STATUS  TITLE\n'
-    .. 'aaaa-old  1.0 MB  2026-12-01 10:00  active  (untitled)\n'
-    .. 'bbbb-new  1.0 MB  2026-12-02 10:00  idle    Fix the cache\nEOF\n')
+  -- agy 1.5.32's layout
+  f:write('#!/bin/sh\ncat <<EOF\nSaved conversations: 2 (total 3.2 MB)\n\n'
+    .. 'ID                                    SIZE      MODIFIED          STATUS  TITLE\n'
+    .. 'aaaa-old                              2.7 MB    2026-12-01 10:00  active  Run Shell Command And Create File\n'
+    .. 'bbbb-new                              544.0 KB  2026-12-02 10:00  idle    Fix the cache\nEOF\n')
   f:close()
   vim.fn.setfperm(fake, 'rwxr-xr-x')
   local bin = A.bin

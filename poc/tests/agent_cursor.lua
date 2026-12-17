@@ -1,9 +1,10 @@
 -- Cursor CLI adapter checks, no Cursor needed (and no tokens spent).
 -- Run: UP_TEST_APP=ultraprompt-test-cursor poc/tests/run agent_cursor
 --
--- The hook payloads and transcript lines below follow cursor-agent
--- 2026.12.15's own code (its hook executor and transcript writer). They are
--- not live recordings: the CLI on this machine wasn't logged in.
+-- The hook payloads, transcript lines and screen text below were recorded
+-- live from cursor-agent 2026.12.15 run through ULTRAPROMPT (email, home and
+-- project paths swapped for test ones). Grep / MCP payloads and the OSC
+-- notifications weren't seen live: those follow the CLI's own code.
 local T = dofile(vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h') .. '/lib.lua')
 local uv = vim.uv
 local tmp = vim.fn.tempname()
@@ -35,19 +36,42 @@ local function hook(ev, sid, body)
 JSON]], ev, server.url('/hook/cursor'), vim.json.encode(body)), { TOK = server.token, SID = sid })
 end
 
--- What every Cursor hook payload carries besides its own fields.
-local function payload(ev, t)
+-- What every recorded hook payload carries besides its own fields. Our id is
+-- the chat's id (--new-session-id), so conversation_id / session_id are ours;
+-- 'default' is the Auto model. Tool hooks also carry transcript_path.
+local function payload(ev, sid, t)
   return vim.tbl_extend('force', {
-    hook_event_name = ev, conversation_id = 'conv-1', generation_id = 'gen-1', session_id = 'conv-1',
-    model = 'gpt-5', cursor_version = '2026.12.15-99da7c2', workspace_roots = { tmp .. '/proj' },
+    hook_event_name = ev, conversation_id = sid, session_id = sid, generation_id = '5d5041a8-9363-4925-8428-3f8bd80e97b2',
+    model = 'default', cursor_version = '2026.12.15-99da7c2', workspace_roots = { tmp .. '/proj' },
     user_email = 'someone@example.com',
   }, t)
 end
 
+-- Transcript lines as the CLI writes them.
 local function user_line(text)
-  return vim.json.encode({ role = 'user', message = { content = { { type = 'text', text = '<user_query>\n' .. text .. '\n</user_query>' } } } }) .. '\n'
+  return vim.json.encode({ role = 'user', message = { content = { { type = 'text',
+    text = '<timestamp>Thursday, Dec 17, 2026, 5:22 PM (UTC-5)</timestamp>\n<user_query>\n' .. text .. '\n</user_query>' } } } }) .. '\n'
 end
-local function turn_ended(status) return vim.json.encode({ type = 'turn_ended', status = status }) .. '\n' end
+local function assistant_line(text, tool)
+  local content = { { type = 'text', text = text } }
+  if tool then content[2] = { type = 'tool_use', name = tool.name, input = tool.input } end
+  return vim.json.encode({ role = 'assistant', message = { content = content } }) .. '\n'
+end
+local function turn_ended(status, err) return vim.json.encode({ type = 'turn_ended', status = status, error = err }) .. '\n' end
+local FREE = 'Model unavailable on Free Free includes Grok 4.7, Grok 4.6, and Auto with fixed settings. Switch to an included model to continue.'
+
+-- The bottom of the terminal while Cursor asks about a shell command.
+local APPROVAL = {
+  [[  $ date && printf 'one\ntwo\nthree\n' > notes.txt && ls missing_dir; echo "exit:$?" Waiting for approval...]],
+  string.rep('─', 60),
+  [[ $  date && printf 'one\ntwo\nthree\n' > notes.txt && ls missing_dir; echo "exit:$?" in .]],
+  ' Run this command?',
+  ' Not in allowlist: date, echo, printf',
+  '  → Run (once) (y)',
+  '    Add Shell(date), Shell(printf), Shell(echo) to allowlist? (tab)',
+  '    Run Everything (shift+tab)',
+  '    Skip & tell the agent what to do instead (esc or n)',
+}
 
 T.run(function()
 
@@ -98,7 +122,7 @@ T.test('cursor: the hook command posts the payload, on stdin or as a here-docume
   local fn = events.on('*', function(e) if e.agent == 'cursor' and e.sid == 'shim-sid' then seen[#seen + 1] = { kind = e.kind, raw = e.raw } end end)
   local cmd = read_json(cursor.PLUGIN .. '/hooks/hooks.json').hooks.preToolUse[1].command
   local env = { UP_URL = server.url(''), UP_TOKEN = server.token, UP_SESSION = 'shim-sid' }
-  local body = vim.json.encode(payload('preToolUse', { tool_name = 'Read', tool_input = { file_path = '/x/a.txt' }, tool_use_id = 's1' }))
+  local body = vim.json.encode(payload('preToolUse', 'shim-sid', { tool_name = 'Read', tool_input = { file_path = '/x/a.txt' }, tool_use_id = 's1' }))
   -- Cursor's two ways to hand over the payload
   local r1 = T.sh(string.format("printf '%%s' '%s' | %s", body, cmd), env)
   local r2 = T.sh(cmd .. " <<'CURSOR_HOOK_EOF'\n" .. body .. '\nCURSOR_HOOK_EOF', env)
@@ -111,68 +135,110 @@ T.test('cursor: the hook command posts the payload, on stdin or as a here-docume
   stats.sessions['shim-sid'] = nil
 end)
 
-T.test('cursor: a turn of hooks plus its transcript ends up as the right stats', function()
+-- A live session as up.sessions has it, with a terminal buffer to read.
+local function live_session(sid, proj)
+  local buf = vim.api.nvim_create_buf(false, true)
+  require('up.sessions').by_id[sid] = { id = sid, cwd = proj, buf = buf }
+  return buf
+end
+local function gone(sid)
+  local s = require('up.sessions').by_id[sid]
+  if s and s.buf then pcall(vim.api.nvim_buf_delete, s.buf, { force = true }) end
+  require('up.sessions').by_id[sid] = nil
+  cursor.unwatch(sid)
+end
+
+-- Two recorded turns: a shell command that needed approval, then an edit, a
+-- new file and a failing command at once (Cursor runs them in parallel).
+T.test('cursor: two recorded turns end up as the right stats', function()
   local sid = require('up.sessions').uuid()
   local proj = tmp .. '/proj'
-  write(proj .. '/old.txt', 'x\n')
   local rec = stats.session(sid)
   local seen = {}
   local fn = events.on('*', function(e) -- raw is dropped once handlers ran: keep it
     if e.sid == sid and e.agent == 'cursor' then seen[#seen + 1] = { kind = e.kind, raw = e.raw, d = e.d } end end)
-  -- a live session, as up.sessions would have it
-  require('up.sessions').by_id[sid] = { id = sid, cwd = proj }
+  local buf = live_session(sid, proj)
   cursor.POLL_MS = 50
   cursor.watch({ id = sid, cwd = proj })
   local transcript = cursor.store.transcript(sid, proj)
+  local P = function(ev, t) return payload(ev, sid, vim.tbl_extend('keep', t, { transcript_path = transcript })) end
 
-  hook('sessionStart', sid, payload('sessionStart', { is_background_agent = false, composer_mode = 'agent', transcript_path = transcript }))
-  T.wait(3000, function() return rec.model == 'gpt-5' end, 'model from sessionStart')
-  write(transcript, user_line('run the tests then add new.txt'), 'a')
+  -- sessionStart: no transcript_path, the model as asked for
+  hook('sessionStart', sid, payload('sessionStart', sid, { is_background_agent = false, model = 'gpt-5.3-codex-low', generation_id = sid }))
+  T.wait(3000, function() return rec.model == 'gpt-5.3-codex-low' end, 'model from sessionStart')
+
+  -- turn 1: the prompt is in the transcript before the first tool call
+  local prompt1 = 'Run date, then create notes.txt with lines one two three, then run: ls missing_dir'
+  write(transcript, user_line(prompt1))
   T.wait(3000, function() return rec.b.prompts == 1 end, 'prompt from the transcript')
   T.eq(rec.state, 'busy', 'busy')
-
-  -- a shell command that exits 1: still "success" to Cursor, a failure to us
-  hook('preToolUse', sid, payload('preToolUse', { tool_name = 'Shell', tool_input = { command = 'npm test', cwd = proj }, tool_use_id = 't1', cwd = proj }))
+  local cmd1 = [[date && printf 'one\ntwo\nthree\n' > notes.txt && ls missing_dir; echo "exit:$?"]]
+  local shell1 = { command = cmd1, timeout = 30000, cwd = '' }
+  hook('preToolUse', sid, P('preToolUse', { tool_name = 'Shell', tool_input = shell1, cwd = '', tool_use_id = 'acfc0826-1d7e-42c0-a6d8-d2c2a2099131' }))
   T.wait(3000, function() return rec.tool and rec.tool.name == 'Bash' end, 'Shell -> Bash')
-  hook('postToolUse', sid, payload('postToolUse', { tool_name = 'Shell', tool_input = { command = 'npm test', cwd = proj },
-    tool_output = vim.json.encode({ output = '1 failing', exitCode = 1 }), duration = 1200, tool_use_id = 't1', cwd = proj }))
-  T.wait(3000, function() return rec.b.tests_fail == 1 end, 'failed test run')
-  T.eq(rec.b.tool_fail, 1, 'counted as a failed tool')
-
-  -- a new file: Write, with afterFileEdit's edits as the diff
-  hook('preToolUse', sid, payload('preToolUse', { tool_name = 'Write', tool_input = { file_path = proj .. '/new.txt', content = 'a\nb\nc\n' }, tool_use_id = 't2' }))
-  hook('afterFileEdit', sid, payload('afterFileEdit', { file_path = proj .. '/new.txt', edits = { { old_string = '', new_string = 'a\nb\nc\n' } }, transcript_path = transcript }))
-  write(proj .. '/new.txt', 'a\nb\nc\n')
-  hook('postToolUse', sid, payload('postToolUse', { tool_name = 'Write', tool_input = { file_path = proj .. '/new.txt', content = 'a\nb\nc\n' },
-    tool_output = vim.json.encode({ file_path = proj .. '/new.txt', success = true }), duration = 4, tool_use_id = 't2' }))
-  T.wait(3000, function() return rec.b.by_tool.Write end, 'new file -> Write')
-  T.eq(rec.b.added, 3, 'lines of the new file')
-
-  -- an existing file: Edit, one line out and two in
-  hook('preToolUse', sid, payload('preToolUse', { tool_name = 'Write', tool_input = { file_path = proj .. '/old.txt', content = 'y\nz\n' }, tool_use_id = 't3' }))
-  hook('afterFileEdit', sid, payload('afterFileEdit', { file_path = proj .. '/old.txt', edits = { { old_string = 'x', new_string = 'y\nz' } } }))
-  hook('postToolUse', sid, payload('postToolUse', { tool_name = 'Write', tool_input = { file_path = proj .. '/old.txt', content = 'y\nz\n' },
-    tool_output = '{"success":true}', duration = 3, tool_use_id = 't3' }))
-  T.wait(3000, function() return rec.b.by_tool.Edit end, 'existing file -> Edit')
-  T.eq(rec.b.added, 5, 'added'); T.eq(rec.b.removed, 1, 'removed'); T.eq(rec.b.files, 2, 'files touched')
-
-  -- a failed read, a grep, an MCP tool
-  hook('preToolUse', sid, payload('preToolUse', { tool_name = 'Read', tool_input = { file_path = proj .. '/nope' }, tool_use_id = 't4' }))
-  hook('postToolUseFailure', sid, payload('postToolUseFailure', { tool_name = 'Read', tool_input = { file_path = proj .. '/nope' },
-    error_message = 'ENOENT', failure_type = 'error', duration = 1, tool_use_id = 't4', is_interrupt = false }))
-  T.wait(3000, function() return rec.b.tool_fail == 2 end, 'postToolUseFailure')
-  T.eq(rec.last.error, 'ENOENT', 'its error')
-  hook('preToolUse', sid, payload('preToolUse', { tool_name = 'Grep', tool_input = { pattern = 'TODO', file_path = proj }, tool_use_id = 't5' }))
-  hook('preToolUse', sid, payload('preToolUse', { tool_name = 'MCP:search', tool_input = { q = 'x' }, tool_use_id = 't6', mcp_server_name = 'docs' }))
-  T.wait(3000, function() return rec.tool and rec.tool.name == 'mcp__docs__search' end, 'MCP tool named like Claude')
-  local grep = vim.tbl_filter(function(e) return e.raw and e.raw.tool_use_id == 't5' end, seen)[1]
-  T.eq(grep.raw.tool_input.path, proj, 'Grep takes `path`')
-
-  write(transcript, vim.json.encode({ role = 'assistant', message = { content = { { type = 'text', text = 'done' } } } }) .. '\n' .. turn_ended('success'), 'a')
+  -- preToolUse came first; then Cursor asks, on screen only
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, vim.list_extend({ 'Cursor Agent', '' }, APPROVAL))
+  T.wait(3000, function() return rec.state == 'waiting' end, 'approval on screen -> waiting')
+  T.eq(rec.waiting_for, 'Bash', 'waiting for the shell call'); T.eq(rec.b.perm_asks, 1, 'one ask')
+  T.sleep(200)
+  T.eq(rec.b.perm_asks, 1, 'the same question is reported once')
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { '  $ ' .. cmd1 .. ' 24s', '  → Add a follow-up' })
+  hook('postToolUse', sid, P('postToolUse', { tool_name = 'Shell', tool_input = shell1, cwd = '', duration = 23042.331,
+    tool_output = vim.json.encode({ output = 'Thu Dec 17 17:22:32 EST 2026\nexit:1\nls: missing_dir: No such file or directory\n', exitCode = 0 }),
+    tool_use_id = 'acfc0826-1d7e-42c0-a6d8-d2c2a2099131' }))
+  T.wait(3000, function() return rec.b.bash == 1 end, 'shell call done')
+  T.eq(rec.state, 'busy', 'approved: busy again')
+  assert(rec.b.perm_wait_ms > 0, 'time spent waiting')
+  T.eq(rec.b.tool_fail, 0, 'exit code 0 (the echo after ls) is a success')
+  write(transcript, assistant_line("I'll run `date`, create `notes.txt`, then list `missing_dir`.", { name = 'Shell', input = { command = cmd1, description = 'Run date, write notes.txt, list missing_dir' } })
+    .. assistant_line('**date:** done') .. turn_ended('success'), 'a')
   T.wait(3000, function() return rec.state == 'done' end, 'turn end from the transcript')
   T.eq(rec.b.turns, 1, 'one turn')
 
-  hook('sessionEnd', sid, payload('sessionEnd', { reason = 'user_exit', final_status = 'user_exit', duration_ms = 9000 }))
+  -- turn 2: the CLI rewrites the whole file, without turn 1's turn_ended
+  write(proj .. '/notes.txt', 'one\ntwo\nthree\n')
+  local before = user_line(prompt1) .. assistant_line("I'll run `date`, create `notes.txt`, then list `missing_dir`.", { name = 'Shell', input = { command = cmd1, description = 'Run date, write notes.txt, list missing_dir' } })
+    .. assistant_line('**date:** done')
+  write(transcript, before .. user_line('Using your file edit tool (not shell), change two to TWO in notes.txt and add a new file b.txt with: hi. Then run exactly: ls missing_dir'))
+  T.wait(3000, function() return rec.b.prompts == 2 end, 'prompt after a rewrite')
+  T.eq(rec.b.turns, 1, 'turn 1 not ended twice')
+  local id1, id2 = 'call-d8f195b3-28a6-47a7-a7fe-326a6ad87b3e-1\nfc_ba8c3f10-7385-9833-8d92-32ab8ff9215b_0', 'call-d8f195b3-28a6-47a7-a7fe-326a6ad87b3e-2\nfc_ba8c3f10-7385-9833-8d92-32ab8ff9215b_1'
+  local notes, b = proj .. '/notes.txt', proj .. '/b.txt'
+  -- reads first (the ids come back for the writes), b.txt isn't there yet
+  hook('preToolUse', sid, P('preToolUse', { tool_name = 'Read', tool_input = { file_path = notes }, tool_use_id = id1 }))
+  hook('preToolUse', sid, P('preToolUse', { tool_name = 'Read', tool_input = { file_path = b }, tool_use_id = id2 }))
+  hook('postToolUse', sid, P('postToolUse', { tool_name = 'Read', tool_input = { file_path = notes }, duration = 12.5, tool_use_id = id1,
+    tool_output = vim.json.encode({ file_path = notes, content_length = 14 }) }))
+  hook('postToolUseFailure', sid, P('postToolUseFailure', { tool_name = 'Read', tool_input = { file_path = b }, duration = 1.128, tool_use_id = id2,
+    error_message = 'File not found: ' .. b, failure_type = 'error', is_interrupt = false }))
+  T.wait(3000, function() return rec.b.tool_fail == 1 end, 'failed read')
+  T.eq(rec.last.error, 'File not found: ' .. b, 'its error')
+  -- the failing command (allowlisted: no question), and both writes, interleaved
+  local shell2 = { command = 'ls missing_dir', timeout = 30000, cwd = '' }
+  hook('preToolUse', sid, P('preToolUse', { tool_name = 'Shell', tool_input = shell2, cwd = '', tool_use_id = 'bfb43058-f0ad-4740-8c73-a0c0ff3d1489' }))
+  hook('preToolUse', sid, P('preToolUse', { tool_name = 'Write', tool_input = { content = 'one\nTWO\nthree\n', file_path = notes }, tool_use_id = id1 }))
+  hook('preToolUse', sid, P('preToolUse', { tool_name = 'Write', tool_input = { content = 'hi\n', file_path = b }, tool_use_id = id2 }))
+  T.wait(3000, function() return #vim.tbl_filter(function(e) return e.kind == 'PreToolUse' and e.raw.tool_use_id == id2 and e.raw.tool_name == 'Write' end, seen) == 1 end, 'pre writes')
+  write(notes, 'one\nTWO\nthree\n'); write(b, 'hi\n')
+  hook('afterFileEdit', sid, P('afterFileEdit', { file_path = notes, edits = { { old_string = 'two', new_string = 'TWO' } } }))
+  hook('afterFileEdit', sid, P('afterFileEdit', { file_path = b, edits = { { old_string = '', new_string = 'hi\n' } } }))
+  hook('postToolUseFailure', sid, P('postToolUseFailure', { tool_name = 'Shell', tool_input = shell2, cwd = '', duration = 92.857, tool_use_id = 'bfb43058-f0ad-4740-8c73-a0c0ff3d1489',
+    error_message = 'ls: missing_dir: No such file or directory', failure_type = 'error', is_interrupt = false }))
+  hook('postToolUse', sid, P('postToolUse', { tool_name = 'Write', tool_input = { content = 'one\nTWO\nthree\n', file_path = notes }, duration = 22.373, tool_use_id = id1,
+    tool_output = vim.json.encode({ file_path = notes, success = true }) }))
+  hook('postToolUse', sid, P('postToolUse', { tool_name = 'Write', tool_input = { content = 'hi\n', file_path = b }, duration = 16.571, tool_use_id = id2,
+    tool_output = vim.json.encode({ file_path = b, success = true }) }))
+  T.wait(3000, function() return rec.b.by_tool.Write and rec.b.by_tool.Edit end, 'existing file -> Edit, new one -> Write')
+  T.eq(rec.b.added, 2, 'added'); T.eq(rec.b.removed, 1, 'removed'); T.eq(rec.b.files, 2, 'files touched')
+  T.eq(rec.b.by_tool.Bash.fail, 1, 'the failing command'); T.eq(rec.b.tool_fail, 2, 'failed tools')
+  assert(not vim.tbl_filter(function(e) return e.kind == 'PreToolUse' and e.raw.tool_name == 'Bash' end, seen)[1].raw.tool_input.content, 'no file contents passed on')
+  write(transcript, assistant_line('Updated `notes.txt`.') .. turn_ended('success'), 'a')
+  T.wait(3000, function() return rec.b.turns == 2 end, 'turn 2 ended')
+  T.eq(rec.state, 'done', 'done')
+  T.eq(rec.b.perm_asks, 1, 'no more questions')
+
+  -- Ctrl-C twice: sessionEnd
+  hook('sessionEnd', sid, P('sessionEnd', { reason = 'completed', final_status = 'completed', duration_ms = 79720, is_background_agent = false }))
   T.wait(3000, function() return rec.state == 'exited' end, 'sessionEnd')
   T.eq(cursor._watch[sid], nil, 'transcript no longer watched')
   -- privacy: the payloads' email never reaches the bus
@@ -180,49 +246,94 @@ T.test('cursor: a turn of hooks plus its transcript ends up as the right stats',
     assert(not vim.inspect({ e.raw, e.d }):find('someone@example.com', 1, true), e.kind .. ' leaked the email')
   end
   events.off('*', fn)
-  require('up.sessions').by_id[sid] = nil
+  gone(sid)
+end)
+
+T.test('cursor: grep and MCP calls are named like Claude (from the CLI code)', function()
+  local sid = require('up.sessions').uuid()
+  local proj = tmp .. '/proj'
+  local rec = stats.session(sid)
+  local seen = {}
+  local fn = events.on('PreToolUse', function(e) if e.sid == sid then seen[#seen + 1] = e.raw end end)
+  hook('preToolUse', sid, payload('preToolUse', sid, { tool_name = 'Grep', tool_input = { pattern = 'TODO', file_path = proj }, tool_use_id = 't5' }))
+  T.wait(3000, function() return #seen == 1 end, 'grep')
+  hook('preToolUse', sid, payload('preToolUse', sid, { tool_name = 'MCP:search', tool_input = { q = 'x' }, tool_use_id = 't6', mcp_server_name = 'docs' }))
+  T.wait(3000, function() return rec.tool and rec.tool.name == 'mcp__docs__search' end, 'MCP tool named like Claude')
+  T.eq(seen[1].tool_input.path, proj, 'Grep takes `path`')
+  events.off('PreToolUse', fn)
+end)
+
+T.test('cursor: an error turn with no prompt; a resumed chat rewritten from the top', function()
+  local sid = require('up.sessions').uuid()
+  local proj = tmp .. '/proj'
+  local rec = stats.session(sid)
+  local path = cursor.store.transcript(sid, proj)
+  live_session(sid, proj)
+  cursor.watch({ id = sid, cwd = proj })
+  -- a model the plan doesn't include: no user line, only this
+  write(path, turn_ended('error', FREE))
+  T.wait(3000, function() return rec.state == 'error' end, 'error -> StopFailure')
+  T.eq(rec.b.prompts, 0, 'no prompt seen'); T.eq(rec.b.stop_failures, 1, 'one failure')
+  gone(sid)
+
+  -- --resume: old turns aren't replayed; the first prompt rewrites the file,
+  -- longer than before, and the old turn_ended is gone
+  rec = stats.session(sid)
+  rec.state = 'idle'
+  live_session(sid, proj)
+  cursor.watch({ id = sid, cwd = proj })
+  T.sleep(200)
+  T.eq(rec.b.stop_failures, 1, 'old error not reported again')
+  write(path, user_line('Run date, then create notes.txt with lines one two three, then run: ls missing_dir'))
+  T.wait(3000, function() return rec.b.prompts == 1 end, 'prompt after the rewrite')
+  -- a line split across two writes
+  write(path, '{"role":"assi', 'a')
+  T.sleep(150)
+  write(path, 'stant","message":{"content":[]}}\n' .. turn_ended('success'), 'a')
+  T.wait(3000, function() return rec.state == 'done' end, 'turn end')
+  T.eq(rec.b.prompts, 1, 'prompt counted once')
+  require('up.sessions').by_id[sid].exited = true
+  T.wait(3000, function() return cursor._watch[sid] == nil end, 'stopped when the session exited')
+  gone(sid)
 end)
 
 T.test('cursor: hooks that report turns themselves win over the transcript', function()
   local sid = require('up.sessions').uuid()
   local proj = tmp .. '/proj'
   local rec = stats.session(sid)
-  require('up.sessions').by_id[sid] = { id = sid, cwd = proj }
+  live_session(sid, proj)
   cursor.watch({ id = sid, cwd = proj })
-  hook('beforeSubmitPrompt', sid, payload('beforeSubmitPrompt', { prompt = 'hi', attachments = {} }))
+  -- not sent to plugin hooks by 2026.12.15; ready for when they are
+  hook('beforeSubmitPrompt', sid, payload('beforeSubmitPrompt', sid, { prompt = 'hi', attachments = {} }))
   T.wait(3000, function() return rec.b.prompts == 1 end, 'prompt from the hook')
   write(cursor.store.transcript(sid, proj), user_line('hi'), 'a')
   T.sleep(300)
   T.eq(rec.b.prompts, 1, 'not counted twice')
-  hook('stop', sid, payload('stop', { status = 'completed', loop_count = 0, input_tokens = 1200, output_tokens = 300 }))
+  hook('stop', sid, payload('stop', sid, { status = 'completed', loop_count = 0, input_tokens = 1200, output_tokens = 300 }))
   T.wait(3000, function() return rec.state == 'done' end, 'stop hook')
   T.eq(rec.b.tok_in, 1200, 'input tokens'); T.eq(rec.b.tok_out, 300, 'output tokens')
-  hook('stop', sid, payload('stop', { status = 'aborted', loop_count = 0 }))
+  hook('stop', sid, payload('stop', sid, { status = 'aborted', loop_count = 0 }))
   T.wait(3000, function() return rec.b.interrupts == 1 end, 'aborted -> Interrupt')
-  -- a hook naming another transcript moves the watch there
-  hook('sessionStart', sid, payload('sessionStart', { transcript_path = tmp .. '/elsewhere.jsonl' }))
-  T.wait(3000, function() return cursor._watch[sid] and cursor._watch[sid].path == tmp .. '/elsewhere.jsonl' end, 'watch moved')
-  cursor.unwatch(sid)
-  require('up.sessions').by_id[sid] = nil
+  gone(sid)
 end)
 
-T.test('cursor: a resumed chat is followed from its end; a gone session stops the watch', function()
+T.test('cursor: a hook naming another transcript moves the watch, without replaying it', function()
   local sid = require('up.sessions').uuid()
   local proj = tmp .. '/proj'
   local rec = stats.session(sid)
-  local path = cursor.store.transcript(sid, proj)
-  write(path, user_line('old prompt') .. turn_ended('success'))
-  require('up.sessions').by_id[sid] = { id = sid, cwd = proj }
+  live_session(sid, proj)
   cursor.watch({ id = sid, cwd = proj })
+  local other = tmp .. '/elsewhere/' .. sid .. '.jsonl'
+  write(other, user_line('first'))
+  write(cursor.store.transcript(sid, proj), user_line('first'))
+  T.wait(3000, function() return rec.b.prompts == 1 end, 'prompt at the guessed path')
+  hook('preToolUse', sid, payload('preToolUse', sid, { tool_name = 'Read', tool_input = { file_path = proj .. '/a' }, tool_use_id = 'r1', transcript_path = other }))
+  T.wait(3000, function() return cursor._watch[sid] and cursor._watch[sid].path == other end, 'watch moved')
   T.sleep(200)
-  T.eq(rec.b.prompts, 0, 'old turns not replayed')
-  write(path, user_line('new') .. '{"role":"assi', 'a')
-  T.wait(3000, function() return rec.b.prompts == 1 end, 'new prompt')
-  write(path, 'stant","message":{"content":[]}}\n' .. turn_ended('error'), 'a')
-  T.wait(3000, function() return rec.state == 'error' end, 'a line split across two writes; error -> StopFailure')
-  require('up.sessions').by_id[sid].exited = true
-  T.wait(3000, function() return cursor._watch[sid] == nil end, 'stopped when the session exited')
-  require('up.sessions').by_id[sid] = nil
+  T.eq(rec.b.prompts, 1, 'what was reported is not reported again')
+  write(other, turn_ended('success'), 'a')
+  T.wait(3000, function() return rec.state == 'done' end, 'the new file is followed')
+  gone(sid)
 end)
 
 T.test('cursor: the store lists, finds and reads chats', function()
@@ -253,6 +364,14 @@ T.test('cursor: the store lists, finds and reads chats', function()
   T.eq(st.find('ffffffff-0000-4000-8000-000000000000'), nil, 'unknown id')
   T.eq(st.read(st.find(A)).id, A, 'read')
   T.eq(st.in_use(A), false, 'no cursor-agent runs it')
+  -- one we launched (our plugin dir in its args), named cursor-agent like the real one
+  local bin = tmp .. '/bin/cursor-agent'
+  vim.fn.mkdir(tmp .. '/bin', 'p')
+  uv.fs_symlink(vim.v.progpath, bin)
+  local job = vim.fn.jobstart({ bin, '--headless', '--clean', '-c', 'sleep 5 | qa!', '--', '--resume', A, '--plugin-dir', cursor.PLUGIN })
+  T.wait(3000, function() return st.in_use(A) end, 'a cursor-agent with our plugin dir runs it')
+  T.eq(st.in_use(B), false, 'not another chat')
+  vim.fn.jobstop(job)
   local r = require('up.resume').list({ agent = 'cursor' })
   T.eq(#r, 2, 'resume picker sees them'); T.eq(r[1].agent, 'cursor', 'tagged')
   T.eq(st.slug('/Users/me/my_app.v2/'), 'Users-me-my-app-v2', 'project slug')
