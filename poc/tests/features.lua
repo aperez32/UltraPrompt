@@ -349,6 +349,54 @@ T.test('sidebar: live cards (busy spinner, NEEDS YOU, DONE) and finish alerts', 
   sessions.list, sessions.cur, sessions.by_id = {}, 0, {}
 end)
 
+
+T.test('movers: the metric moving fastest is the one that flashes', function()
+  local movers = require('up.movers')
+  -- unit: tools tick along at their normal pace, then tokens burst
+  local v = { tools = 0, tokens = 0, lines = 0 }
+  local surges = 0
+  for t = 1, 60 do
+    v.tools = v.tools + (t % 3 == 0 and 1 or 0)
+    v.lines = v.lines + 1
+    movers.feed('unit', vim.deepcopy(v), t)
+  end
+  local quiet = movers.top('unit')
+  assert(not quiet or quiet.key ~= 'tokens', 'nothing about tokens yet')
+  for t = 61, 66 do
+    v.tokens = v.tokens + 400000
+    movers.feed('unit', vim.deepcopy(v), t)
+  end
+  local hot = movers.top('unit')
+  T.eq(hot and hot.key, 'tokens', 'tokens burst is hottest')
+  assert(hot.heat >= movers.SURGE, 'burst counts as a surge: ' .. hot.heat)
+  T.note('top after burst: %s %s (%.1fx normal)', hot.label, hot.text, hot.heat)
+  for t = 67, 100 do movers.feed('unit', vim.deepcopy(v), t) end
+  local after = movers.top('unit')
+  assert(not after or after.key ~= 'tokens', 'cools down when it stops')
+
+  -- live: a fake agent's work makes something hot; it flashes on the dashboard and its card
+  local demo, sessions, dash = require('up.demo'), require('up.sessions'), require('up.dashboard')
+  sessions.open_sidebar()
+  dash.open()
+  local s = demo.fake({ name = 'hot', script = 'api', speed = 0.3 })
+  T.wait(5000, function() return sessions.screen(s):find('fake agent') end, 'header')
+  demo.type(s, 'go', nil, 5)
+  local function flashing(buf)
+    for _, m in ipairs(api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
+      if (m[4].hl_group or ''):find('^UpHot') then return true end
+    end
+  end
+  T.wait(15000, function() return movers.top(s.id) and flashing(sessions.side_buf) end, 'hot number flashing on the card')
+  T.wait(3000, function() return movers.top('today') and flashing(require('up.dashboard')._buf()) end, 'flashing on the dashboard')
+  local top = movers.top('today')
+  T.note('hottest overall: %s %s (%.1fx), on the card: %s', top.label, top.text, top.heat, movers.top(s.id).label)
+  assert(table.concat(T.lines(sessions.side_buf), '\n'):find('▲ ' .. top.label, 1, true), 'sidebar header names it')
+  T.wait(15000, function() return require('up.stats').sessions[s.id].b.turns == 1 end, 'turn done')
+  dash.close()
+  sessions.close_all()
+  sessions.list, sessions.cur, sessions.by_id = {}, 0, {}
+end)
+
 T.test('dashboard: renders now / today / tools / sparklines / all time', function()
   local dash = require('up.dashboard')
   local text = table.concat(dash.lines(), '\n')

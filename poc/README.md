@@ -40,6 +40,11 @@ contents) with totals in `stats.json`. The sidebar shows a live card per session
 finishes, fails, or needs you (macOS notification when the terminal is
 unfocused).
 
+The number moving fastest right now flashes (`lua/up/movers.lua`): every
+second each counter's last-10s growth is compared with its own normal pace,
+overall and per session. The winner flashes on the dashboard and on that
+session's card, the sidebar header names it, and a surge (≥ 3× normal) toasts.
+
 ## Demo
 
 `poc/ultraprompt --demo` (or `:UpDemo`) runs about 45 seconds of everything at
@@ -60,7 +65,9 @@ records the processes descended from Neovim once a second. When Neovim is
 gone, whether you quit, it crashed, it got `kill -9` or the terminal closed,
 the watchdog ends whatever is still running (TERM, then KILL after 2s;
 start times are checked so a reused pid is never touched). At startup,
-records left by an instance whose watchdog also died are swept.
+records left by an instance whose watchdog also died are swept. And if the
+terminal itself goes away, the Neovim server (which can outlive its UI) quits
+too, keeping swap files if there were unsaved edits.
 
 ## What it reuses
 

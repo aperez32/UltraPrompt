@@ -73,9 +73,33 @@ function M.watch()
   return M.handle
 end
 
+-- Neovim runs as a UI process plus a server. If the terminal goes away (window
+-- closed, tmux session killed) the UI dies but the server can keep running
+-- headless, with every agent still inside it. So: when the last UI leaves
+-- and none is back within a second, quit. Unsaved file edits are kept in
+-- swap files (preserve, then exit without cleaning them up).
+function M.exit_when_orphaned()
+  vim.api.nvim_create_autocmd('UILeave', {
+    callback = function()
+      vim.defer_fn(function()
+        if #vim.api.nvim_list_uis() > 0 then return end
+        for _, b in ipairs(vim.api.nvim_list_bufs()) do
+          if vim.bo[b].modified and vim.bo[b].buftype == '' then
+            vim.cmd('silent! preserve')
+            vim.api.nvim_exec_autocmds('VimLeavePre', {})
+            os.exit(0)
+          end
+        end
+        vim.cmd('qall!')
+      end, 1000)
+    end,
+  })
+end
+
 function M.setup()
   if M._setup or vim.env.UP_NO_REAPER == '1' then return end
   M._setup = true
+  M.exit_when_orphaned()
   M.sweep(function(n)
     if n > 0 then
       require('up.banner').toast(string.format('cleaned up %d leftover process%s from an earlier run', n, n == 1 and '' or 'es'), { kind = 'info', ms = 5000 })

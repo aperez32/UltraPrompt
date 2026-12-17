@@ -60,6 +60,7 @@ local function animating()
   for _, s in ipairs(M.list) do
     local rec = stats.sessions[s.id]
     if not s.exited and rec and (rec.state == 'busy' or rec.state == 'waiting') then return true end
+    if require('up.movers').top(s.id) then return true end -- keep the hot number flashing
   end
   return false
 end

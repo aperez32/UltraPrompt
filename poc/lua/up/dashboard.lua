@@ -44,21 +44,38 @@ local function section(lines, title)
   lines[#lines + 1] = '─ ' .. title .. ' ' .. string.rep('─', W - 4 - vim.fn.strdisplaywidth(title))
 end
 
-local function bucket_lines(lines, b)
-  local turns = math.max(1, b.turns)
-  lines[#lines + 1] = string.format(' prompts %s · turns %s · avg turn %s · max %s', n(b.prompts), n(b.turns), secs(b.turn_ms / turns), secs(b.turn_max_ms))
-  lines[#lines + 1] = string.format(' tools %s (✗ %s, %s) · avg %s', n(b.tools), n(b.tool_fail), pct(b.tool_fail, b.tools), secs(b.tool_ms / math.max(1, b.tools)))
-  lines[#lines + 1] = string.format(' edits +%s −%s in %s files', n(b.added), n(b.removed), n(b.files))
-  lines[#lines + 1] = string.format(' bash %s · tests %s (✓ %s ✗ %s)', n(b.bash), n(b.tests), n(b.tests_pass), n(b.tests_fail))
-  local tokens = b.tok_in + b.tok_out + b.tok_cache_read + b.tok_cache_write
-  lines[#lines + 1] = string.format(' tokens %s · cache hit %s · %s', n(tokens), pct(b.tok_cache_read, b.tok_in + b.tok_cache_read + b.tok_cache_write), money(b.cost))
-  lines[#lines + 1] = string.format(' api %s · ttft %s · req %s · errors %s', n(b.api), secs(b.ttft_ms / math.max(1, b.api)), secs(b.api_ms / math.max(1, b.api)), n(b.api_errors))
-  lines[#lines + 1] = string.format(' asked you %s× · waited %s · denied %s', n(b.perm_asks), secs(b.perm_wait_ms), n(b.perm_denied))
-  lines[#lines + 1] = string.format(' subagents %s · compactions %s · commits %s · PRs %s', n(b.subagents), n(b.compactions), n(b.commits), n(b.prs))
+-- A line from parts: plain strings, or { metric_key, text } for numbers that
+-- can flash. Records where each keyed number sits: { row, col, end_col, key }.
+local function put(lines, spots, parts)
+  local s, row = '', #lines + 1
+  for _, p in ipairs(parts) do
+    if type(p) == 'table' then
+      if spots then spots[#spots + 1] = { row, #s, #s + #p[2], p[1] } end
+      s = s .. p[2]
+    else
+      s = s .. p
+    end
+  end
+  lines[row] = s
 end
 
+local function bucket_lines(lines, b, spots)
+  local turns = math.max(1, b.turns)
+  local tokens = b.tok_in + b.tok_out + b.tok_cache_read + b.tok_cache_write
+  put(lines, spots, { ' prompts ', { 'prompts', n(b.prompts) }, ' · turns ', n(b.turns), ' · avg turn ', secs(b.turn_ms / turns), ' · max ', secs(b.turn_max_ms) })
+  put(lines, spots, { ' tools ', { 'tools', n(b.tools) }, ' (✗ ', { 'fails', n(b.tool_fail) }, ', ', pct(b.tool_fail, b.tools), ') · avg ', secs(b.tool_ms / math.max(1, b.tools)) })
+  put(lines, spots, { ' edits ', { 'lines', '+' .. n(b.added) .. ' −' .. n(b.removed) }, ' in ', { 'files', n(b.files) }, ' files' })
+  put(lines, spots, { ' bash ', n(b.bash), ' · tests ', { 'tests', n(b.tests) }, ' (✓ ', n(b.tests_pass), ' ✗ ', n(b.tests_fail), ')' })
+  put(lines, spots, { ' tokens ', { 'tokens', n(tokens) }, ' · cache hit ', pct(b.tok_cache_read, b.tok_in + b.tok_cache_read + b.tok_cache_write), ' · ', { 'cost', money(b.cost) } })
+  put(lines, spots, { ' api ', { 'api', n(b.api) }, ' · ttft ', secs(b.ttft_ms / math.max(1, b.api)), ' · req ', secs(b.api_ms / math.max(1, b.api)), ' · errors ', n(b.api_errors) })
+  put(lines, spots, { ' asked you ', n(b.perm_asks), '× · waited ', { 'wait', secs(b.perm_wait_ms) }, ' · denied ', n(b.perm_denied) })
+  put(lines, spots, { ' subagents ', { 'subagents', n(b.subagents) }, ' · compactions ', n(b.compactions), ' · commits ', n(b.commits), ' · PRs ', n(b.prs) })
+end
+
+-- -> lines, spots (keyed numbers of the "today" section and the hottest line)
 function M.lines()
-  local lines = { ' TELEMETRY' }
+  local movers = require('up.movers')
+  local lines, spots = { ' TELEMETRY' }, {}
   -- now
   local busy, waiting, done = 0, 0, 0
   for _, s in pairs(stats.sessions) do
@@ -66,8 +83,14 @@ function M.lines()
   end
   section(lines, 'now')
   lines[#lines + 1] = string.format(' %d busy · %d need you · %d done · %d prompts/min', busy, waiting, done, stats.rate(60))
+  local hot = movers.top('today')
+  if hot then
+    put(lines, spots, { ' ▲ hottest: ', { hot.key, hot.label .. ' ' .. hot.text }, string.format(' in %ds · %.1f× normal', movers.WINDOW, hot.heat) })
+  else
+    lines[#lines + 1] = ' ▲ hottest: (all quiet)'
+  end
   section(lines, 'today')
-  bucket_lines(lines, stats.today())
+  bucket_lines(lines, stats.today(), spots)
   -- tools table
   section(lines, 'tools today')
   local rows = {}
@@ -86,8 +109,8 @@ function M.lines()
     lines[#lines + 1] = string.format(' %-8s %s %s', f, sp, n(mx))
   end
   section(lines, 'all time')
-  bucket_lines(lines, stats.store.alltime)
-  return lines
+  bucket_lines(lines, stats.store.alltime, nil)
+  return lines, spots
 end
 
 local state = nil
@@ -101,6 +124,7 @@ function M.close()
 end
 
 function M.is_open() return state ~= nil end
+function M._buf() return state and state.buf end
 
 function M.open()
   if state then return end
@@ -112,16 +136,27 @@ function M.open()
   })
   vim.wo[win].winhighlight = 'NormalFloat:UpDashBg,FloatBorder:UpDashBorder'
   state = { buf = buf, win = win }
-  state.loop = anim.every(1000, function()
+  -- numbers refresh every second; the hottest one flashes 8 times a second
+  local lines, spots = {}, {}
+  state.loop = anim.every(125, function(frame)
     if not api.nvim_win_is_valid(win) then M.close(); return false end
-    local lines = M.lines()
-    api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+    if frame % 8 == 1 then
+      lines, spots = M.lines()
+      api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+    end
     api.nvim_buf_clear_namespace(buf, ns, 0, -1)
     api.nvim_buf_set_extmark(buf, ns, 0, 0, { line_hl_group = 'UpDashHead' })
     for i, l in ipairs(lines) do
       if l:find('^─') then api.nvim_buf_set_extmark(buf, ns, i - 1, 0, { end_col = #l, hl_group = 'UpDashSection' }) end
       local s = l:find('[▁▂▃▄▅▆▇█]')
       if s then api.nvim_buf_set_extmark(buf, ns, i - 1, s - 1, { end_col = #l, hl_group = 'UpDashSpark' }) end
+    end
+    local hot = require('up.movers').top('today')
+    if hot then
+      local hl = require('up.movers').flash_hl(frame)
+      for _, sp in ipairs(spots) do
+        if sp[4] == hot.key then pcall(api.nvim_buf_set_extmark, buf, ns, sp[1] - 1, sp[2], { end_col = sp[3], hl_group = hl, priority = 300 }) end
+      end
     end
   end)
 end

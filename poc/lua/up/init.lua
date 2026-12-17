@@ -20,6 +20,7 @@ function M.setup(opts)
   telemetry.start()
   stats.setup()
   require('up.alerts').setup()
+  require('up.movers').setup()
   -- which hook events the installed Claude Code supports (probed in the background)
   pcall(vim.system, { 'claude', '--version' }, { text = true }, function(r)
     telemetry._version = r and r.stdout and r.stdout:match('(%d+%.%d+%.%d+)') or false
@@ -49,6 +50,13 @@ function M.setup(opts)
     if d and d.added + d.removed >= 20 then
       require('up.banner').show(string.format('+%d -%d', d.added, d.removed), { ms = 900, sub = e.d.name })
     end
+  end)
+
+  -- a metric suddenly running far above its normal pace
+  events.on('up.surge', function(e)
+    require('up.banner').toast(string.format('▲ SURGE: %s %s in %ds · %.0f× normal', e.d.label, e.d.text, require('up.movers').WINDOW, e.d.heat), { kind = 'warn' })
+    require('up.flash').pulse({ duration = 700 })
+    require('up.sound').play('combo')
   end)
 
   -- what Claude shows in its own status line

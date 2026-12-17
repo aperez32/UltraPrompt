@@ -123,6 +123,20 @@ local function card(i, sess, rec, current, frame)
   span(3, 1, diff:sub(4), 'UpCardDim')
   if fails ~= '' then span(3, 1, fails:sub(2), 'UpCardFail') end
   span(4, 1, money(b.cost), 'UpCardCost')
+  -- the number moving fastest in this session flashes
+  local hot = require('up.movers').top(sess.id)
+  if hot then
+    local fl = require('up.movers').flash_hl(frame)
+    local k = hot.key
+    if k == 'tools' or k == 'tests' then span(3, 1, counts:sub(2), fl)
+    elseif k == 'fails' and fails ~= '' then span(3, 1, fails:sub(2), fl)
+    elseif k == 'lines' or k == 'files' then span(3, 1, diff:sub(4), fl)
+    elseif k == 'cost' or k == 'tokens' or k == 'api' then span(4, 1, money(b.cost), fl)
+    elseif k == 'ctx' and ctx then span(4, 1, 'ctx ' .. bar(ctx, 6), fl)
+    elseif k == 'subagents' and (rec.subagents_live or 0) > 0 then span(4, 1, '◆' .. rec.subagents_live, fl)
+    elseif k == 'wait' or k == 'prompts' then hl[#hl + 1] = { 1, #lines[1] - #tag - 4, #lines[1] - 4, fl }
+    end
+  end
   if rec and rec.last and rec.last.diff and not rec.tool then
     local add = '+' .. rec.last.diff.added
     span(2, 4, add, 'UpCardAdd')
@@ -134,8 +148,16 @@ end
 function M.render(list, cur, buf)
   if not buf or not api.nvim_buf_is_valid(buf) then return end
   M.frame = (M.frame or 0) + 1
-  local lines = { fit(' SESSIONS', M.width), '' }
+  local hot = require('up.movers').top('today')
+  local label = hot and ('▲ ' .. hot.label .. ' ' .. hot.text) or nil
+  local head = ' SESSIONS'
+  if label then head = head .. string.rep(' ', math.max(1, M.width - dw(head) - dw(label) - 1)) .. label end
+  local lines = { fit(head, M.width), '' }
   local hls = { { 1, 0, #lines[1], 'UpSidebarHead' } }
+  if label then
+    local s = lines[1]:find(label, 1, true)
+    if s then hls[#hls + 1] = { 1, s - 1, s - 1 + #label, require('up.movers').flash_hl(M.frame + 1) } end
+  end
   for i, sess in ipairs(list) do
     local cl, ch = card(i, sess, stats.sessions[sess.id], i == cur, M.frame)
     local base = #lines
@@ -147,7 +169,7 @@ function M.render(list, cur, buf)
   vim.bo[buf].modifiable = false
   api.nvim_buf_clear_namespace(buf, ns, 0, -1)
   for _, h in ipairs(hls) do
-    pcall(api.nvim_buf_set_extmark, buf, ns, h[1] - 1, h[2], { end_col = h[3], hl_group = h[4], priority = h[4]:find('Card[BIWDE]') and 100 or 200 })
+    pcall(api.nvim_buf_set_extmark, buf, ns, h[1] - 1, h[2], { end_col = h[3], hl_group = h[4], priority = h[4]:find('^UpHot') and 300 or h[4]:find('Card[BIWDE]') and 100 or 200 })
   end
 end
 
