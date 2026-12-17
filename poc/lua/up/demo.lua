@@ -1,7 +1,16 @@
--- The demo: three fake agents (tools/fake_agent.py) do scripted work while
--- everything we have reacts to their telemetry: sidebar cards, alerts,
--- banners, sounds, flashes, the slot machine, the donut, DAEMON, the
--- wingman and the dashboard. No model, no tokens. :UpDemo, or `poc/ultraprompt --demo`.
+-- The demos: three fake agents (tools/fake_agent.py) do scripted work while
+-- everything we have reacts to their telemetry. No model, no tokens.
+--
+--   demo 1, the workday (:UpDemo, `poc/ultraprompt --demo`): sidebar cards,
+--     alerts, a permission ask DAEMON makes you approve, red -> green, the
+--     donut, slot near miss + jackpot, wingman, KILL STREAK, dashboard
+--   demo 2, chaos mode (:UpDemo 2, `poc/ultraprompt --demo2`): a combo
+--     chained to x13 (wingman, coins, strobe), a release shipped (FIRST TRY,
+--     FLAWLESS, COMMITTED, SHIPPED, PR OPENED), a build wrecked (TILT, rm -rf,
+--     HUGE EDIT, MONSTER DIFF, DEMOLITION, BIG TURN), a deep thinker (research,
+--     web, plan, SWARM, context 50/75/90, MEMORY WIPE, spend and token
+--     milestones), lazy / rage / polite / essay prompts, an interrupt, slot
+--     triple and fake win, TRIPLE KILL and a NEW HIGH SCORE
 --
 -- The fake agents report through the real pipeline (HTTP hooks, OTLP, status
 -- line), so the only scripted part here is the direction: who types what,
@@ -32,7 +41,10 @@ function M.fake(opts)
   return sessions.new({
     name = opts.name or 'fake',
     cmd = { 'python3', '-I', root .. '/tools/fake_agent.py' },
-    env = { UP_FAKE_NAME = opts.name or 'fake', UP_FAKE_SCRIPT = opts.script or '', UP_FAKE_SPEED = tostring(opts.speed or 1) },
+    env = vim.tbl_extend('force', {
+      UP_FAKE_NAME = opts.name or 'fake', UP_FAKE_SCRIPT = opts.script or '', UP_FAKE_SPEED = tostring(opts.speed or 1),
+      UP_FAKE_DEFAULT = opts.default or '',
+    }, opts.env or {}),
   })
 end
 
@@ -131,9 +143,8 @@ local function react(r)
       flash.tint('#ff0033', 250, 60)
       sound.play('zap')
       banner.toast('✗ tests failed in ' .. name_of(e.sid) .. ', fixing…', { kind = 'warn', ms = 5000 })
-    elseif failed[e.sid] then
-      failed[e.sid] = nil
-      big('GREEN', 'tests pass · ' .. name_of(e.sid), 'combo', 1600)
+    else
+      failed[e.sid] = nil -- the GREEN banner comes from the game layer
     end
   end)
 
@@ -157,7 +168,7 @@ function M.finale()
   stage('streak', function(done)
     flash.pulse({ duration = 2500 })
     flash.strobe(nil, 5)
-    banner.show('KILL STREAK', { sub = string.format('3 AGENTS · %d TOOLS · +%d −%d', tools, added, removed), sound = 'streak', ms = 2400 })
+    banner.show('KILL STREAK', { sub = string.format('3 AGENTS · %d TOOLS · +%d −%d', tools, added, removed), sound = 'streak', ms = 2400, now = true })
     anim.after(2600, done)
   end)
   daemon(string.format('Three agents. %d tools. %d lines. And you did not write a single one. I am almost impressed.', tools, added + removed))
@@ -175,10 +186,9 @@ function M.finale()
   end)
 end
 
--- opts: { speed (agent time multiplier), persist (save demo telemetry; default
--- only in the separate demo app) }
-function M.run(opts)
-  opts = opts or {}
+-- Shared setup for a demo run. opts: { speed (agent time multiplier),
+-- persist (save demo telemetry; default only in the separate demo app) }
+local function start(opts)
   if run then M.stop() end
   local persist = opts.persist
   if persist == nil then persist = vim.env.UP_DEMO == '1' end
@@ -188,7 +198,8 @@ function M.run(opts)
     stats.persist = false
   end
   require('up.slots').hold = true -- the demo pulls the lever itself
-  local r = { queue = {}, sessions = {}, asked = {}, subs = {}, busy = false }
+  require('up.combo').state = { n = 0, hits = 0, score = 0, last = 0, started = 0 } -- start the combo fresh
+  local r = { queue = {}, sessions = {}, asked = {}, subs = {}, busy = false, cleanup = {} }
   run = r
   function r.on(kind, fn)
     events.on(kind, fn)
@@ -209,10 +220,18 @@ function M.run(opts)
     local ok, err = pcall(item.fn, done)
     if not ok then vim.notify('demo: ' .. item.name .. ': ' .. tostring(err), vim.log.levels.WARN); done() end
   end
+  return r
+end
+
+-- Demo 1, the workday.
+function M.run(opts)
+  opts = opts or {}
+  if opts.which == 2 or opts.which == '2' then return M.run2(opts) end
+  local r = start(opts)
 
   stage('intro', function(done)
     flash.pulse({ duration = 2000 })
-    banner.show('ULTRAPROMPT', { sub = 'DEMO · 3 FAKE AGENTS · $0.00 SPENT', sound = 'streak', ms = 2200 })
+    banner.show('ULTRAPROMPT', { sub = 'DEMO · 3 FAKE AGENTS · $0.00 SPENT', sound = 'streak', ms = 2200, now = true })
     anim.after(500, function() flash.strobe(nil, 4) end)
     anim.after(2400, done)
   end)
@@ -251,11 +270,180 @@ function M.run(opts)
   return r
 end
 
+-- ---- demo 2: chaos mode ----------------------------------------------------------
+
+M.ESSAY = ('I want you to think very carefully about the database migration. ' ..
+  'We have users, sessions, and an audit log, and the audit log is enormous, and nobody remembers why. ' ..
+  'Read everything first, look up how the migration tool handles long-running alters, make a plan, ' ..
+  'split the exploration across subagents if that helps, and only then write the migration. ' ..
+  'Keep it reversible. Keep it boring. Do not touch the audit log unless you absolutely must. '):rep(4)
+M.FOLLOWUPS = { 'continue', 'again', 'faster', 'keep going', 'more', 'do it', 'yes', 'next' }
+M.AGENTS2 = {
+  { name = 'shipper', first = 'please ship the release, thank you so much', script = 'ship,quick,quick,finale' },
+  { name = 'wrecker', first = 'WHY IS THE BUILD STILL RED', script = 'chaos,quick,quick,finale' },
+  -- the thinker's third prompt gets interrupted (Ctrl-C) mid-turn
+  { name = 'thinker', first = M.ESSAY, paste = true, script = 'brain,quick,slow,quick,finale', interrupt = 3 },
+}
+
+local function next_above(list, v)
+  for _, m in ipairs(list) do if m > v then return m end end
+  return list[#list] * 2
+end
+
+-- opts: { speed, persist }
+function M.run2(opts)
+  opts = opts or {}
+  local r = start(opts)
+  local combo, game = require('up.combo'), require('up.game')
+  combo.sandbox(true)
+  local timeout = combo.TIMEOUT
+  combo.TIMEOUT = 15000 -- the meter drains fast enough to end the show with a high score
+  table.insert(r.cleanup, function() combo.sandbox(false); combo.TIMEOUT = timeout end)
+
+  stage('intro', function(done)
+    flash.pulse({ duration = 2000 })
+    banner.show('CHAOS MODE', { sub = 'DEMO 2 · 3 FAKE AGENTS · $0.00 SPENT', sound = 'streak', ms = 2200, now = true })
+    anim.after(500, function() flash.strobe(nil, 6) end)
+    anim.after(2400, done)
+  end)
+  daemon('Round two. Faster. Louder. Let us see how many prompts you can chain before your agents break something.')
+  stage('agents', function(done)
+    sessions.open_sidebar()
+    -- the thinker's one big request crosses your next spend and token milestones
+    local t = stats.today()
+    local tok = t.tok_in + t.tok_out + t.tok_cache_read + t.tok_cache_write
+    local env = {
+      UP_FAKE_SPEND = string.format('%.2f', next_above(game.SPEND, t.cost) - t.cost + 0.05),
+      UP_FAKE_TOKENS = tostring(math.floor(next_above(game.TOKENS, tok) - tok + 5000)),
+    }
+    for _, a in ipairs(M.AGENTS2) do
+      local s = M.fake({ name = a.name, script = a.script, default = 'quick', speed = opts.speed, env = a.name == 'thinker' and env or nil })
+      s.plan = a
+      s.typed = 0
+      r.sessions[#r.sessions + 1] = s
+    end
+    r.on('up.combo_end', function() r.combo_ended = true end)
+    -- DAEMON approves of destruction
+    r.on('up.tool', function(e)
+      if e.d.name == 'Bash' and (e.d.summary or ''):find('rm%s+%-rf') and not r.daemon_rm then
+        r.daemon_rm = true
+        daemon('Delete it all. Yes. I approve, insect.')
+      end
+    end)
+    banner.toast('3 agents online · chain prompts to build the combo', { kind = 'info' })
+    anim.after(1000, done)
+  end)
+
+  -- type prompt k of agent s (1 = its first prompt)
+  local follow = 0
+  local prompts = 0
+  local function send(s, text, paste)
+    s.typed = s.typed + 1
+    s.pending = vim.uv.now()
+    prompts = prompts + 1
+    local k = s.typed
+    if paste then vim.fn.chansend(s.job, text .. '\r') else M.type(s, text, nil, 12) end
+    if s.plan.interrupt == k then
+      anim.after(1200 * (opts.speed or 1) + #text * 12, function() if not s.exited then vim.fn.chansend(s.job, '\3') end end)
+    end
+    if prompts == 5 then M.pull_when_free('triple') end
+    if prompts == 9 then M.pull_when_free('pair') end
+  end
+  local function steps(s) return #vim.split(s.plan.script, ',') end
+  -- a typed prompt is accepted when its UserPromptSubmit arrives
+  r.on('UserPromptSubmit', function(e)
+    for _, s in ipairs(r.sessions) do if s.id == e.sid then s.pending = nil end end
+  end)
+  local function idle(s)
+    if s.pending and vim.uv.now() - s.pending > 8000 then s.pending = nil end -- never arrived: move on
+    if s.pending then return false end
+    local rec = stats.sessions[s.id]
+    return rec and (rec.state == 'idle' or rec.state == 'done')
+  end
+
+  stage('first prompts', function(done)
+    local i = 0
+    local function nxt()
+      i = i + 1
+      local s = r.sessions[i]
+      if not s then return done() end
+      sessions.switch(sessions.index(s))
+      send(s, s.plan.first, s.plan.paste)
+      -- staggered, so the three big scenarios don't all peak at once
+      anim.after((s.plan.paste and 600 or (#s.plan.first * 12 + 500)) + 5000 * (opts.speed or 1), nxt)
+    end
+    nxt()
+  end)
+  -- the prompt pump runs on its own, so the stage stays free for reactions
+  -- (DAEMON approving of rm -rf) while the agents work
+  stage('combo', function(done)
+    done()
+    -- keep every idle agent busy until each has only its finale left
+    anim.every(400, function()
+      if run ~= r then return false end
+      local ready = 0
+      for _, s in ipairs(r.sessions) do
+        if idle(s) then
+          if s.typed < steps(s) - 1 then
+            follow = follow + 1
+            send(s, M.FOLLOWUPS[(follow - 1) % #M.FOLLOWUPS + 1])
+          elseif s.typed == steps(s) - 1 then
+            ready = ready + 1
+          end
+        end
+      end
+      if ready == #r.sessions then
+        -- all at once, so they finish together; then the finale
+        local fin = 0
+        r.on('up.turn_done', function()
+          fin = fin + 1
+          if fin == #r.sessions then anim.after(2500, function() M.finale2(prompts) end) end
+        end)
+        for _, s in ipairs(r.sessions) do send(s, 'ship it', true) end
+        return false
+      end
+    end)
+  end)
+  return r
+end
+
+function M.finale2(prompts)
+  local r = run
+  if not r or r.finale then return end
+  r.finale = true
+  stage('verdict', function(done)
+    if not require('up.dashboard').is_open() then require('up.dashboard').open() end
+    local b = { tools = total('tools'), lines = total('added') + total('removed') }
+    require('up.head').speak(string.format('%d prompts. %d tools. %d lines nobody will ever review. A deleted build folder. Ship it. Then never open this project again.',
+      prompts, b.tools, b.lines), { on_done = function() anim.after(1900, done) end })
+  end, 30000)
+  local combo = require('up.combo')
+  stage('high score', function(done)
+    -- the meter drains 15s after the last prompt: NEW HIGH SCORE
+    if r.combo_ended then return anim.after(1500, done) end
+    r.on('up.combo_end', function() anim.after(3000, done) end)
+  end, 30000)
+  stage('end', function(done)
+    banner.toast('demo 2 over: type in any session (fake agents, free) · :UpDemo 1 for the workday', { kind = 'info', ms = 12000 })
+    M.stop()
+    done()
+  end)
+end
+
+-- Pull the slot machine as soon as it is free (it ignores pulls mid-spin).
+function M.pull_when_free(outcome, tries)
+  tries = tries or 12
+  if not require('up.slots').pull({ outcome = outcome }) and tries > 0 and run then
+    anim.after(700, function() M.pull_when_free(outcome, tries - 1) end)
+  end
+end
+
 function M.stop()
   local r = run
   if not r then return end
   run = nil
   require('up.slots').hold = false
+  for _, fn in ipairs(r.cleanup) do pcall(fn) end
   for _, sub in ipairs(r.subs) do events.off(sub[1], sub[2]) end
 end
 

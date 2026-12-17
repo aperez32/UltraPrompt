@@ -39,25 +39,13 @@ function M.setup(opts)
   map('n', 'gT', sessions.prev)
   map('n', '<CR>', 'i')
 
-  -- live effects from telemetry (the game layer will take these over)
+  -- live effects: every prompt pulses the UI and may pull the slot machine;
+  -- everything else is paired with effects in up.game (EVENTS.md)
   events.on('UserPromptSubmit', function()
-    require('up.sound').play('blip')
     require('up.flash').pulse({ duration = 400 })
     require('up.slots').maybe()
   end)
-  events.on('up.tool', function(e)
-    local d = e.d.diff
-    if d and d.added + d.removed >= 20 then
-      require('up.banner').show(string.format('+%d -%d', d.added, d.removed), { ms = 900, sub = e.d.name })
-    end
-  end)
-
-  -- a metric suddenly running far above its normal pace
-  events.on('up.surge', function(e)
-    require('up.banner').toast(string.format('▲ SURGE: %s %s in %ds · %.0f× normal', e.d.label, e.d.text, require('up.movers').WINDOW, e.d.heat), { kind = 'warn' })
-    require('up.flash').pulse({ duration = 700 })
-    require('up.sound').play('combo')
-  end)
+  require('up.game').setup()
 
   -- what Claude shows in its own status line
   telemetry.status_text = function(p)
@@ -75,7 +63,7 @@ function M.setup(opts)
   cmd('UpRoll', function(a) require('up.wingman').roll({ line = a.args ~= '' and a.args or nil }) end, { nargs = '?' })
   cmd('UpFlash',function() require('up.flash').pulse({ duration = 1500 }); require('up.flash').strobe(nil, 6) end, {})
   cmd('UpSound', function(a) require('up.sound').play(a.args ~= '' and a.args or 'combo') end, { nargs = '?', complete = function() return vim.tbl_keys(require('up.sound').effects) end })
-  cmd('UpDemo', function() require('up.demo').run() end, {})
+  cmd('UpDemo', function(a) require('up.demo').run({ which = a.args ~= '' and a.args or 1 }) end, { nargs = '?', complete = function() return { '1', '2' } end })
   cmd('UpSlots', function(a) require('up.slots').pull({ outcome = a.args ~= '' and a.args or nil }) end,
     { nargs = '?', complete = function() return { 'jackpot', 'triple', 'pair', 'near', 'loss' } end })
   cmd('UpStats', function() require('up.dashboard').toggle() end, {})

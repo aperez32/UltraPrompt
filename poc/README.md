@@ -7,11 +7,12 @@ a barrel-rolling wingman, and telemetry from Claude Code hooks.
 ```sh
 poc/deps.sh               # fetch + build third-party pieces into poc/.deps
 poc/ultraprompt           # NVIM_APPNAME=ultraprompt-poc nvim -u poc/init.lua
-poc/ultraprompt --demo    # the demo: fake agents, no tokens, its own history
+poc/ultraprompt --demo    # demo 1, the workday: fake agents, no tokens, its own history
+poc/ultraprompt --demo2   # demo 2, chaos mode
 ```
 
 Commands: `:UpClaude [dir]` (new Claude session), `:UpStats` (telemetry dashboard),
-`:UpDemo` (the demo, see below), `:UpFake [name]` (a free fake agent session),
+`:UpDemo [1|2]` (the demos, see below), `:UpFake [name]` (a free fake agent session),
 `:UpHead [text]` (DAEMON speaks), `:UpRoll` (wingman), `:UpBanner [text]`, `:UpFlash`,
 `:UpDonut`, `:UpSound [name]`.
 Keys (work inside Claude too): `<A-j>`/`<A-k>` next/prev session, `<A-1>`..`<A-9>` jump,
@@ -45,18 +46,53 @@ second each counter's last-10s growth is compared with its own normal pace,
 overall and per session. The winner flashes on the dashboard and on that
 session's card, the sidebar header names it, and a surge (≥ 3× normal) toasts.
 
-## Demo
+## The game layer
 
-`poc/ultraprompt --demo` (or `:UpDemo`) runs about 45 seconds of everything at
-once, for free: three fake agents (`tools/fake_agent.py`: a scripted transcript,
-no model) get prompts typed into them and report the same hooks, OpenTelemetry
-and status line a real Claude Code session does, through the real pipeline.
-On top of that: sidebar cards, done / needs-you / failed alerts, diff banners,
-the donut while they all work, DAEMON demanding you approve `terraform apply`
-(the demo approves it), a GREEN banner when the failing tests pass, then the
-wingman, a KILL STREAK, DAEMON's verdict and the dashboard. Afterwards the fake
-agents stay up: type anything into them for more. `--demo` keeps its own
-history; `:UpDemo` inside the app doesn't save telemetry for the rest of that run.
+`lua/up/game.lua` pairs the notable events in [EVENTS.md](EVENTS.md) with
+effects by tier, each rule with a cooldown, using the tactics in
+[TACTICS.md](TACTICS.md):
+
+- **combo meter** (`combo.lua`): prompts within 90s of each other chain a
+  combo (rising notes, COMBO ×3/5/8/13/21 banners, coins, the wingman at ×8);
+  every tool call scores points × combo, failures still get "+5 for trying";
+  the meter drains in the sidebar, and a high score gets its own banner
+- **juice** (`juice.lua`): numbers rising off session cards, coin showers and
+  confetti on a see-through layer, float shake, impact flashes, a rising tick
+  per tool call
+- **rules**: big / huge / monster edits, demolition, tilt, red → green, first
+  try, flawless, commits, pushes, PRs, danger commands, scary permission asks,
+  double / triple kill, all clear, speedrun, marathon, swarm, context 50/75/90%,
+  memory wipe, spend and token milestones, full house, lazy / rage / polite
+  prompts, night owl, good morning, welcome back
+- **PROMPT SLOTS** (`slots.lua`): some prompts pull a slot machine (near
+  misses, losses disguised as wins, anticipation); `:UpSlots [outcome]`
+
+## Demos
+
+Two demos, free (fake agents from `tools/fake_agent.py`: scripted
+transcripts, no model), each about a minute. The fake agents report the same
+hooks, OpenTelemetry and status line a real Claude Code session does, through
+the real pipeline, so everything on screen is the real thing reacting.
+
+- **Demo 1, the workday** (`poc/ultraprompt --demo`, `:UpDemo`): three agents
+  get prompts; sidebar cards, done / needs-you / failed alerts, a BIG EDIT,
+  the donut while they all work, DAEMON demanding you approve `terraform
+  apply`, TESTS RED then GREEN, a slot near miss, DOUBLE KILL, then the
+  wingman, KILL STREAK, DAEMON's verdict, a jackpot and the dashboard.
+- **Demo 2, chaos mode** (`poc/ultraprompt --demo2`, `:UpDemo 2`): prompts
+  chained to COMBO ×13 (HEATING UP, ON FIRE, RAMPAGE with the wingman,
+  GODLIKE), lazy / all-caps / polite / essay prompts, an interrupt. A shipper
+  (FIRST TRY, COMMITTED, SHIPPED, PR OPENED, FLAWLESS), a wrecker (TILT,
+  `rm -rf` with DAEMON's blessing, HUGE EDIT, MONSTER DIFF, DEMOLITION, BIG
+  TURN) and a thinker (research mode, the web, a plan, SWARM, context
+  50/75/90%, MEMORY WIPE, spend and token milestones). A slot triple and a
+  fake "WIN!", TRIPLE KILL, DAEMON's verdict and a NEW HIGH SCORE.
+
+Afterwards the fake agents stay up: type anything into them for more.
+`--demo`/`--demo2` keep their own history; `:UpDemo` inside the app doesn't
+save telemetry for the rest of that run, and demo 2's high score is a
+throwaway scoreboard. Banners queue by importance instead of wiping each
+other out.
 
 ## Cleanup
 

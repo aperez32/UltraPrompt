@@ -11,7 +11,7 @@
 local stats = require('up.stats')
 local api = vim.api
 local uv = vim.uv
-local M = { width = 34 }
+local M = { width = 34, rows = {} }
 
 local ns = api.nvim_create_namespace('up.sidebar')
 local SPIN = { '⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏' }
@@ -145,6 +145,40 @@ local function card(i, sess, rec, current, frame)
   return lines, hl
 end
 
+local function commas(x)
+  local s = tostring(math.floor(x))
+  while true do
+    local k
+    s, k = s:gsub('^(-?%d+)(%d%d%d)', '%1,%2')
+    if k == 0 then return s end
+  end
+end
+M.commas = commas
+
+-- The combo meter under the header: lines + highlights (rows relative).
+local function combo_block(frame)
+  local combo = require('up.combo')
+  if not combo.active() then return {}, {} end
+  local st = combo.state
+  local left = combo.left()
+  local title = string.format(' COMBO ×%d', st.n)
+  local score = commas(st.score) .. ' pts '
+  local l1 = title .. string.rep(' ', M.width - dw(title) - dw(score)) .. score
+  local secs = math.ceil(left * combo.TIMEOUT / 1000)
+  local clock_s = string.format(' %d:%02d ', math.floor(secs / 60), secs % 60)
+  local bw = M.width - 1 - dw(clock_s)
+  local n = math.floor(left * bw + 0.5)
+  local l2 = ' ' .. string.rep('█', n) .. string.rep('░', bw - n) .. clock_s
+  local rain = require('up.banner').RAINBOW
+  local hl = {
+    { 1, 0, #title, 'UpSlotRain' .. (frame % #rain + 1) },
+    { 1, #l1 - #score, #l1, 'UpPopGold' },
+    { 2, 1, 1 + n * 3, left > 0.5 and 'UpPopGood' or (left > 0.2 and 'UpPopGold' or (frame % 4 < 2 and 'UpPopBad' or 'UpCardDim')) },
+    { 2, 1 + n * 3, #l2, 'UpCardDim' },
+  }
+  return { l1, l2, '' }, hl
+end
+
 function M.render(list, cur, buf)
   if not buf or not api.nvim_buf_is_valid(buf) then return end
   M.frame = (M.frame or 0) + 1
@@ -158,9 +192,20 @@ function M.render(list, cur, buf)
     local s = lines[1]:find(label, 1, true)
     if s then hls[#hls + 1] = { 1, s - 1, s - 1 + #label, require('up.movers').flash_hl(M.frame + 1) } end
   end
+  require('up.slots') -- defines the rainbow highlight groups
+  require('up.juice')
+  local cb, chl = combo_block(M.frame)
+  local cbase = #lines - 1 -- replaces the blank line under the header
+  if #cb > 0 then
+    lines[#lines] = nil
+    for _, l in ipairs(cb) do lines[#lines + 1] = l end
+    for _, h in ipairs(chl) do hls[#hls + 1] = { cbase + h[1], h[2], h[3], h[4] } end
+  end
+  M.rows = {}
   for i, sess in ipairs(list) do
     local cl, ch = card(i, sess, stats.sessions[sess.id], i == cur, M.frame)
     local base = #lines
+    M.rows[sess.id] = base
     for _, l in ipairs(cl) do lines[#lines + 1] = l end
     for _, h in ipairs(ch) do hls[#hls + 1] = { base + h[1], h[2], h[3], h[4] } end
   end

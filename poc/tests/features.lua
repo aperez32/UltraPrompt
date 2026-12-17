@@ -9,6 +9,15 @@ vim.fn.mkdir(tmp, 'p')
 
 local sound = require('up.sound')
 
+-- Close every session a previous (maybe failed) test left behind.
+local function fresh()
+  local sessions = require('up.sessions')
+  sessions.close_all()
+  sessions.list, sessions.cur, sessions.by_id = {}, 0, {}
+  if require('up.dashboard').is_open() then require('up.dashboard').close() end
+  if require('up.demo').running() then require('up.demo').stop() end
+end
+
 T.run(function()
 
 T.test('sound: synthesize every effect as WAV', function()
@@ -206,6 +215,103 @@ T.test('slots: every outcome lands as arranged (near miss, LDW, anticipation, cr
   T.note('bank: %d credits, %d pulls, %d jackpots', b.credits, b.pulls, b.jackpots)
 end)
 
+
+T.test('juice: popups rise and fade, coins and confetti fall on a see-through layer, floats shake', function()
+  local juice = require('up.juice')
+  local win = juice.popup('+42', { row = 20, col = 30 })
+  local r0 = api.nvim_win_get_config(win).row
+  T.sleep(500)
+  assert(api.nvim_win_get_config(win).row < r0, 'popup rises')
+  T.wait(1500, function() return not api.nvim_win_is_valid(win) end, 'popup closes')
+  juice.coins({ n = 20, life = 0.8 })
+  juice.burst({ n = 20, life = 0.8 })
+  T.sleep(200)
+  local layer = juice.layer_win()
+  assert(layer and api.nvim_win_is_valid(layer), 'particle layer up')
+  T.eq(api.nvim_win_get_config(layer).zindex, 1, 'below every other float (it would hide them)')
+  T.eq(vim.wo[layer].winblend, 100, 'see-through')
+  local txt = table.concat(api.nvim_buf_get_lines(api.nvim_win_get_buf(layer), 0, -1, false))
+  assert(txt:find('[%$▪◆✦%*•¢●]'), 'particles drawn')
+  T.wait(3000, function() return juice.active() == 0 and not api.nvim_win_is_valid(layer) end, 'particles done, layer closed')
+  local f = api.nvim_open_win(api.nvim_create_buf(false, true), false, { relative = 'editor', row = 5, col = 10, width = 5, height = 1, zindex = 180 })
+  juice.shake(200)
+  T.sleep(80)
+  T.wait(1000, function() local c = api.nvim_win_get_config(f); return c.row == 5 and c.col == 10 end, 'shake restores position')
+  api.nvim_win_close(f, true)
+end)
+
+T.test('combo: prompts chain, tool calls score x combo, the meter drains, high score saved', function()
+  local combo, events = require('up.combo'), require('up.events')
+  local seen = {}
+  local function spy(e) seen[#seen + 1] = e.kind .. ':' .. (e.d.n or '') end
+  for _, k in ipairs({ 'up.combo', 'up.combo_hit', 'up.combo_end' }) do events.on(k, spy) end
+  local timeout = combo.TIMEOUT
+  combo.TIMEOUT = 600
+  local function hook(kind, p) p = p or {}; p.hook_event_name = kind; p.session_id = 'combo-1'; events.emit({ src = 'hook', sid = 'combo-1', kind = kind, d = events.slim_hook(p), raw = p }) end
+  local best0 = combo.records().best_score
+  hook('UserPromptSubmit', { prompt = 'one' })
+  hook('UserPromptSubmit', { prompt = 'two' })
+  hook('UserPromptSubmit', { prompt = 'three' })
+  T.eq(combo.state.n, 3, 'combo x3')
+  hook('PreToolUse', { tool_name = 'Edit', tool_use_id = 'c1', tool_input = { file_path = '/x/a.lua' } })
+  hook('PostToolUse', { tool_name = 'Edit', tool_use_id = 'c1', tool_input = { file_path = '/x/a.lua' }, tool_response = { structuredPatch = { { lines = { '+a', '+b', '-c' } } } } })
+  hook('PostToolUseFailure', { tool_name = 'Bash', tool_use_id = 'c2', tool_input = { command = 'make' }, error = 'Exit code 1' })
+  -- 100+200+300 for prompts, (10+3)*3 for the edit, 5*3 "for trying"
+  T.eq(combo.state.score, 600 + 39 + 15, 'score')
+  assert(combo.left() > 0.5, 'meter full right after a prompt')
+  T.wait(2000, function() return not combo.active() and combo.state.n == 0 end, 'combo ends when the meter runs out')
+  combo.TIMEOUT = timeout
+  for _, k in ipairs({ 'up.combo', 'up.combo_hit', 'up.combo_end' }) do events.off(k, spy) end
+  local text = table.concat(seen, ' ')
+  assert(text:find('up.combo:3') and text:find('up.combo_hit') and text:find('up.combo_end:3'), text)
+  if 654 > best0 then T.eq(combo.records().best_score, 654, 'high score recorded') end
+end)
+
+T.test('game: notable events fire their effects (EVENTS.md tiers)', function()
+  local game, events, sessions = require('up.game'), require('up.events'), require('up.sessions')
+  local before = vim.deepcopy(game.fired)
+  local function hook(sid, kind, p) p = p or {}; p.hook_event_name = kind; p.session_id = sid; events.emit({ src = 'hook', sid = sid, kind = kind, d = events.slim_hook(p), raw = p }) end
+  local function patch(a, r)
+    local l = {}
+    for _ = 1, a do l[#l + 1] = '+x' end
+    for _ = 1, r do l[#l + 1] = '-y' end
+    return { structuredPatch = { { lines = l } } }
+  end
+  local id = 0
+  local function tool(sid, name, input, ok, resp)
+    id = id + 1
+    hook(sid, 'PreToolUse', { tool_name = name, tool_use_id = 'g' .. id, tool_input = input })
+    hook(sid, ok and 'PostToolUse' or 'PostToolUseFailure', { tool_name = name, tool_use_id = 'g' .. id, tool_input = input, tool_response = resp, error = not ok and 'Exit code 1' or nil })
+  end
+  local A, B = 'game-a', 'game-b'
+  hook(A, 'UserPromptSubmit', { prompt = 'WHY IS THIS BROKEN AGAIN' })
+  hook(B, 'UserPromptSubmit', { prompt = 'continue' })
+  hook(A, 'UserPromptSubmit', { prompt = 'please fix the tests' })
+  tool(A, 'Edit', { file_path = '/a/x.ts' }, true, patch(60, 5))
+  tool(A, 'Edit', { file_path = '/a/y.ts' }, true, patch(250, 10))
+  tool(A, 'Bash', { command = 'npm test' }, false)
+  tool(A, 'Bash', { command = 'npm test' }, false)
+  tool(A, 'Bash', { command = 'npm test' }, false)
+  tool(A, 'Bash', { command = 'npm test' }, true)
+  tool(A, 'Bash', { command = 'git commit -m "x"' }, true)
+  tool(A, 'Bash', { command = 'rm -rf build' }, true)
+  hook(A, 'PermissionRequest', { tool_name = 'Bash', tool_input = { command = 'terraform apply' } })
+  events.emit({ src = 'status', sid = A, kind = 'StatusLine', d = { session_id = A, context_window = { used_percentage = 92 } } })
+  hook(A, 'Stop', {})
+  hook(B, 'Stop', {})
+  T.sleep(300)
+  local new = {}
+  for k, v in pairs(game.fired) do if v > (before[k] or 0) then new[#new + 1] = k end end
+  table.sort(new)
+  T.note('fired: %s', table.concat(new, ', '))
+  for _, want in ipairs({ 'rage_prompt', 'lazy_prompt', 'polite', 'combo_3', 'big_edit', 'huge_edit', 'tilt', 'tests_fail', 'red_to_green',
+    'commit', 'danger_command', 'scary_ask', 'ctx_90', 'double_kill' }) do
+    assert(game.fired[want] and game.fired[want] > (before[want] or 0), 'did not fire: ' .. want)
+  end
+  require('up.combo').finish()
+  T.sleep(3500) -- let banners and particles settle before the next test
+end)
+
 T.test('telemetry: hooks arrive over HTTP; wrong token is rejected', function()
   local events = require('up.events')
   local telemetry = require('up.telemetry')
@@ -315,6 +421,7 @@ T.test('stats: a scripted turn adds up (tools, diff, failure, tests, wait, done)
 end)
 
 T.test('sidebar: live cards (busy spinner, NEEDS YOU, DONE) and finish alerts', function()
+  fresh()
   local sessions, stats, events, banner = require('up.sessions'), require('up.stats'), require('up.events'), require('up.banner')
   sessions.open_sidebar()
   local a = sessions.new({ name = 'alpha', cmd = { 'sh', '-c', 'exec cat' } })
@@ -340,7 +447,9 @@ T.test('sidebar: live cards (busy spinner, NEEDS YOU, DONE) and finish alerts', 
   hook(a.id, 'Stop', {})
   T.sleep(100)
   assert(side():find('DONE'), 'done card')
-  assert(#banner.toasts() > n0 and banner.toasts()[#banner.toasts()].text:find('alpha done'), 'done toast')
+  local found = false
+  for _, t in ipairs(banner.toasts()) do if t.text:find('alpha done') then found = true end end
+  assert(#banner.toasts() > n0 and found, 'done toast')
   for _, l in ipairs(T.lines(sessions.side_buf)) do T.out('       ' .. l) end
   sessions.switch(1)
   T.eq(stats.sessions[a.id].state, 'idle', 'viewing marks it seen')
@@ -351,6 +460,7 @@ end)
 
 
 T.test('movers: the metric moving fastest is the one that flashes', function()
+  fresh()
   local movers = require('up.movers')
   -- unit: tools tick along at their normal pace, then tokens burst
   local v = { tools = 0, tokens = 0, lines = 0 }
@@ -390,7 +500,11 @@ T.test('movers: the metric moving fastest is the one that flashes', function()
   T.wait(3000, function() return movers.top('today') and flashing(require('up.dashboard')._buf()) end, 'flashing on the dashboard')
   local top = movers.top('today')
   T.note('hottest overall: %s %s (%.1fx), on the card: %s', top.label, top.text, top.heat, movers.top(s.id).label)
-  assert(table.concat(T.lines(sessions.side_buf), '\n'):find('▲ ' .. top.label, 1, true), 'sidebar header names it')
+  -- the leader can change between reads: the header must name whichever is hottest now
+  T.wait(3000, function()
+    local now = movers.top('today')
+    return now and table.concat(T.lines(sessions.side_buf), '\n'):find('▲ ' .. now.label, 1, true)
+  end, 'sidebar header names it')
   T.wait(15000, function() return require('up.stats').sessions[s.id].b.turns == 1 end, 'turn done')
   dash.close()
   sessions.close_all()
@@ -410,6 +524,7 @@ T.test('dashboard: renders now / today / tools / sparklines / all time', functio
 end)
 
 T.test('sessions: terminal buffers, sidebar, switching with keys', function()
+  fresh()
   local sessions = require('up.sessions')
   sessions.open_sidebar()
   local a = sessions.new({ name = 'alpha', cmd = { 'sh', '-c', 'echo READY-A; exec cat' } })
@@ -429,6 +544,7 @@ T.test('sessions: terminal buffers, sidebar, switching with keys', function()
 end)
 
 T.test('keys: Shift-Enter reaches a program as a distinct key (kitty protocol)', function()
+  fresh()
   local sessions = require('up.sessions')
   -- program asks for kitty keyboard flags, then prints every byte it gets as hex
   local prog = [[printf '\033[>1u'; stty raw -echo; while true; do dd bs=1 count=1 2>/dev/null | od -An -tx1; done]]
@@ -493,6 +609,7 @@ T.test('reaper: startup sweep ends processes recorded by a dead instance', funct
 end)
 
 T.test('fake agent: a scripted turn goes through the real telemetry pipeline', function()
+  fresh()
   local demo, sessions, stats = require('up.demo'), require('up.sessions'), require('up.stats')
   sessions.open_sidebar()
   local s = demo.fake({ name = 'fake-infra', script = 'infra', speed = 0.05 })
@@ -518,6 +635,7 @@ T.test('fake agent: a scripted turn goes through the real telemetry pipeline', f
 end)
 
 T.test('demo: fake agents, alerts, banners, DAEMON, wingman, donut, dashboard, start to finish', function()
+  fresh()
   local demo, stats = require('up.demo'), require('up.stats')
   local head, wingman, banner, programs = require('up.head'), require('up.wingman'), require('up.banner'), require('up.programs')
   local seen = { daemon = {}, banners = {}, toasts = {}, rolls = 0, donuts = 0 }
@@ -539,11 +657,55 @@ T.test('demo: fake agents, alerts, banners, DAEMON, wingman, donut, dashboard, s
   T.eq(seen.rolls, 1, 'wingman roll')
   T.eq(seen.donuts, 1, 'donut')
   local all = table.concat(seen.banners, '\n') .. '\n' .. table.concat(seen.toasts, '\n')
-  for _, want in ipairs({ 'ULTRAPROMPT', 'GREEN', 'KILL STREAK', 'JACKPOT', '+64 -12', 'needs you', 'approved infra', 'tests failed', 'demo over' }) do
+  for _, want in ipairs({ 'ULTRAPROMPT', 'GREEN', 'KILL STREAK', 'JACKPOT', 'BIG EDIT', 'COMBO ×3', 'needs you', 'approved infra', 'tests failed', 'demo over' }) do
     assert(all:find(want, 1, true), 'missing ' .. want)
   end
   for _, s in ipairs(r.sessions) do T.eq(stats.sessions[s.id].b.turns, 1, s.name .. ' finished') end
   assert(require('up.dashboard').is_open(), 'dashboard open at the end')
+  require('up.dashboard').close()
+  require('up.sessions').close_all()
+end)
+
+
+T.test('demo 2 (chaos mode): every remaining effect fires', function()
+  fresh()
+  local demo, game, stats = require('up.demo'), require('up.game'), require('up.stats')
+  local slots = require('up.slots')
+  local before = vim.deepcopy(game.fired)
+  local pulls = {}
+  local orig_pull = slots.pull
+  slots.pull = function(o)
+    local st = orig_pull(o)
+    if st then pulls[#pulls + 1] = o and o.outcome or 'random' end -- busy machine: the demo retries
+    return st
+  end
+  local best = require('up.combo').records().best_score
+  local t0 = uv.now()
+  local r = demo.run({ which = 2, speed = 0.5 })
+  local ok, err = pcall(T.wait, 150000, function() return demo.running() == nil end, 'demo 2 to finish')
+  slots.pull = orig_pull
+  assert(ok, err)
+  local new = {}
+  for k, v in pairs(game.fired) do if v > (before[k] or 0) then new[#new + 1] = k end end
+  table.sort(new)
+  T.note('ran %.0fs; fired: %s', (uv.now() - t0) / 1000, table.concat(new, ', '))
+  local want = { 'combo_3', 'combo_5', 'combo_8', 'combo_13', 'high_score', 'lazy_prompt', 'rage_prompt', 'polite', 'essay',
+    'first_try', 'flawless', 'commit', 'push', 'pr_opened', 'new_file',
+    'tilt', 'danger_command', 'huge_edit', 'monster_diff', 'demolition', 'big_turn', 'research_mode',
+    'going_online', 'plan_ready', 'swarm', 'ctx_50', 'ctx_75', 'ctx_90', 'memory_wipe', 'interrupted', 'speedrun', 'triple_kill' }
+  local missing = {}
+  for _, k in ipairs(want) do if not (game.fired[k] and game.fired[k] > (before[k] or 0)) then missing[#missing + 1] = k end end
+  local spend, tokens = false, false
+  for _, k in ipairs(new) do
+    if k:find('^spend_') then spend = true end
+    if k:find('^tokens_') then tokens = true end
+  end
+  if not spend then missing[#missing + 1] = 'spend milestone' end
+  if not tokens then missing[#missing + 1] = 'token milestone' end
+  assert(#missing == 0, 'did not fire: ' .. table.concat(missing, ', '))
+  T.eq(table.concat(pulls, ','), 'triple,pair', 'slot pulls')
+  T.eq(require('up.combo').records().best_score, best, 'demo scoreboard is a sandbox')
+  for _, s in ipairs(r.sessions) do assert(stats.sessions[s.id].b.turns >= 3, s.name .. ' worked') end
   require('up.dashboard').close()
   require('up.sessions').close_all()
 end)

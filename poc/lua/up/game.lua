@@ -1,0 +1,373 @@
+-- The game layer: notable events (EVENTS.md) paired with effects at their
+-- tier. Tier 0 a tick or popup, 1 a toast or sound, 2 a banner, 3 a
+-- character or a shower of coins. Each rule has a cooldown so nothing spams.
+-- Reactions run after the event has gone through stats (vim.schedule), so
+-- the numbers they read are already updated.
+
+local events = require('up.events')
+local stats = require('up.stats')
+local combo = require('up.combo')
+local banner = require('up.banner')
+local sound = require('up.sound')
+local flash = require('up.flash')
+local juice = require('up.juice')
+local uv = vim.uv
+local M = { fired = {}, log = {} }
+
+-- ---- helpers --------------------------------------------------------------------
+
+local last = {}
+-- true if `key` may fire now (and marks it); gap in ms
+local function ok(key, gap)
+  local now = uv.now()
+  if last[key] and now - last[key] < (gap or 0) then return false end
+  last[key] = now
+  return true
+end
+
+-- every reaction goes through here, so tests (and later tuning) can see what fired
+local function fire(name, fn)
+  M.fired[name] = (M.fired[name] or 0) + 1
+  table.insert(M.log, name)
+  if #M.log > 200 then table.remove(M.log, 1) end
+  local okk, err = pcall(fn)
+  if not okk then vim.notify('ultraprompt game (' .. name .. '): ' .. tostring(err), vim.log.levels.WARN) end
+end
+
+local function pick(t) return t[math.random(#t)] end
+local function name_of(sid)
+  local s = require('up.sessions').by_id[sid]
+  return s and s.name or 'agent'
+end
+local function big(text, sub, snd, ms, tier) banner.show(text, { sub = sub, sound = snd, ms = ms or 1700, tier = tier }) end
+local function meter_popup(text, hl)
+  -- rises off the combo meter at the top of the sidebar
+  local sessions = require('up.sessions')
+  if sessions.sidebar_open() then
+    local pos = vim.api.nvim_win_get_position(sessions.side_win)
+    juice.popup(text, { row = pos[1] + 2, col = pos[2] + 12, hl = hl or 'gold' })
+  else
+    juice.popup(text, { hl = hl or 'gold' })
+  end
+end
+
+-- after stats has seen the event
+local function on(kind, fn)
+  events.on(kind, function(e)
+    local raw = e.raw
+    vim.schedule(function() fn(e, raw) end)
+  end)
+end
+
+-- ---- A. you, prompting ----------------------------------------------------------------
+
+M.COMBO_SUBS = {
+  [3] = { 'HEATING UP', 'NICE RHYTHM', 'KEEP GOING' },
+  [5] = { 'ON FIRE', 'UNSTOPPABLE', 'PROMPT MACHINE' },
+  [8] = { '10x ENGINEER', 'RAMPAGE', 'THE AGENTS FEAR YOU' },
+  [13] = { 'GODLIKE', 'BEYOND HUMAN', 'TOUCH GRASS?' },
+  [21] = { 'LEGENDARY', 'WHO ARE YOU', 'THE MACHINE BOWS' },
+}
+local last_prompt_at
+
+local function prompt_rules(e, raw)
+  local text = raw and raw.prompt or ''
+  local words = select(2, text:gsub('%S+', ''))
+  local letters = text:gsub('[^%a]', '')
+  local caps = letters:gsub('[^%u]', '')
+  local now = os.time()
+  if stats.today().prompts == 1 then
+    fire('first_prompt_today', function() big('GOOD MORNING', os.date('%A') .. ' · let the agents cook', 'combo', 1800) end)
+  elseif last_prompt_at and now - last_prompt_at >= 1800 then
+    fire('welcome_back', function() banner.toast(string.format('welcome back · %d min away', math.floor((now - last_prompt_at) / 60)), { kind = 'info' }) end)
+  end
+  last_prompt_at = now
+  if #text > 10000 then fire('paste_bomb', function() juice.popup_session(e.sid, 'PASTE BOMB', 'bad') end)
+  elseif #text > 1500 then fire('essay', function() juice.popup_session(e.sid, 'ESSAY', 'info') end)
+  elseif words > 0 and words <= 3 then fire('lazy_prompt', function() juice.popup_session(e.sid, 'LAZY PROMPT', 'info') end) end
+  if #letters >= 8 and #caps / #letters > 0.6 or text:lower():find('wtf') then
+    fire('rage_prompt', function() juice.impact('#ff0033'); juice.popup_session(e.sid, 'CALM DOWN', 'bad') end)
+  elseif text:lower():find('please') or text:lower():find('thank') then
+    fire('polite', function() juice.popup_session(e.sid, 'SO POLITE', 'good') end)
+  end
+  local hour = tonumber(os.date('%H'))
+  if hour < 5 and ok('night_owl', 3600000) then fire('night_owl', function() banner.toast('night owl · it is ' .. os.date('%H:%M'), { kind = 'warn' }) end) end
+end
+
+local function combo_step(e)
+  local n = e.d.n
+  sound.play('note' .. math.min(16, n))
+  if n >= 2 then meter_popup('COMBO ×' .. n, 'gold') end
+  local subs = M.COMBO_SUBS[n]
+  if subs then
+    fire('combo_' .. n, function()
+      big('COMBO ×' .. n, pick(subs), n >= 8 and 'streak' or 'combo', 1600, n >= 13 and 4 or (n >= 5 and 3 or 2))
+      if n >= 5 then juice.coins({ n = 20 + n * 3 }) end
+      if n >= 8 then flash.pulse({ duration = 1500 }) end
+      if n >= 13 then flash.strobe(nil, 6); juice.burst({ n = 50 }) end
+      if n == 8 then require('up.wingman').roll({ line = 'COMBO ×8! KEEP IT UP, ROOKIE!' }) end
+    end)
+  elseif n > 21 and n % 5 == 0 then
+    fire('combo_more', function() big('COMBO ×' .. n, 'SOMEBODY STOP THEM', 'streak', nil, 4); juice.coins({ n = 60 }) end)
+  end
+end
+
+local function combo_end(e)
+  local d = e.d
+  if d.record then
+    fire('high_score', function()
+      big('NEW HIGH SCORE', string.format('%s PTS · COMBO ×%d', require('up.sidebar').commas(d.score), d.n), 'jackpot', 2600, 4)
+      juice.coins({ n = 70 })
+      juice.burst({ n = 40 })
+      flash.pulse({ duration = 2000 })
+    end)
+  else
+    fire('combo_end', function()
+      banner.toast(string.format('combo ×%d over · %s pts (best %s)', d.n, require('up.sidebar').commas(d.score), require('up.sidebar').commas(d.best_score)), { kind = 'info' })
+      sound.play('womp')
+    end)
+  end
+end
+
+-- ---- B / C / D. the agents' work ---------------------------------------------------------
+
+local per = {} -- per-session rule state
+local function S(sid)
+  per[sid] = per[sid] or { fails = 0, reads = 0, tick = 0, tests_failed = false, tested = false, edited = false }
+  return per[sid]
+end
+
+local DANGER = { 'rm%s+%-[%a]*r[%a]*f', 'rm%s+%-[%a]*f[%a]*r', '^sudo%s', '%ssudo%s', 'chmod%s+777', 'git%s+push.*%-%-force', 'git%s+push%s+%-f', 'git%s+reset%s+%-%-hard', 'DROP%s+TABLE', '%f[%w]dd%s+if=' }
+local function danger(cmd)
+  for _, p in ipairs(DANGER) do if cmd:find(p) then return true end end
+  return false
+end
+
+local function tool_rules(e)
+  local d, sid = e.d, e.sid
+  local st = S(sid)
+  local name, cmd = d.name or '?', d.summary or ''
+  st.tick = st.tick + 1
+  sound.play('tick' .. math.min(16, st.tick))
+
+  -- per-call popup on the card
+  if not d.ok then
+    st.fails = st.fails + 1
+    juice.popup_session(sid, '✗ +5 FOR TRYING', 'bad')
+  elseif d.diff and d.diff.added + d.diff.removed > 0 then
+    juice.popup_session(sid, string.format('+%d −%d', d.diff.added, d.diff.removed), 'good')
+  end
+  if d.ok then st.fails = 0 end
+
+  -- tilt
+  if st.fails == 3 then
+    fire('tilt', function()
+      juice.impact('#ff0033')
+      sound.play('zap')
+      banner.toast('TILT · 3 failures in a row in ' .. name_of(sid), { kind = 'warn' })
+    end)
+  end
+
+  -- edit size tiers
+  if d.diff then
+    st.edited = true
+    local size = d.diff.added + d.diff.removed
+    local sub = string.format('+%d −%d · %s', d.diff.added, d.diff.removed, cmd)
+    if size >= 1000 then
+      fire('monster_diff', function() big('MONSTER DIFF', sub, 'boom', 2200, 3); flash.strobe(nil, 6); juice.coins({ n = 60 }); juice.shake(600) end)
+    elseif size >= 200 then
+      fire('huge_edit', function() big('HUGE EDIT', sub, 'streak', 1800); juice.coins({ n = 30 }); juice.shake(400) end)
+    elseif size >= 50 and ok('big_edit', 4000) then
+      fire('big_edit', function() big('BIG EDIT', sub, 'combo', 1300, 1) end)
+    end
+    if d.diff.removed - d.diff.added >= 100 then
+      fire('demolition', function() big('DEMOLITION', string.format('−%d lines', d.diff.removed - d.diff.added), 'boom') end)
+    end
+  end
+  if name == 'Write' and d.ok and d.diff and d.diff.removed == 0 then
+    fire('new_file', function() juice.popup_session(sid, '✚ NEW FILE', 'info') end)
+  end
+
+  -- research mode
+  if name == 'Read' or name == 'Grep' or name == 'Glob' then
+    st.reads = st.reads + 1
+    if st.reads == 6 then fire('research_mode', function() juice.popup_session(sid, 'RESEARCH MODE', 'info') end) end
+  else
+    st.reads = 0
+  end
+  if (name == 'WebFetch' or name == 'WebSearch') and ok('online' .. sid, 20000) then
+    fire('going_online', function() juice.popup_session(sid, '⇣ GOING ONLINE', 'info') end)
+  end
+  if name == 'ExitPlanMode' then fire('plan_ready', function() banner.toast('plan ready in ' .. name_of(sid), { kind = 'info' }); sound.play('coin') end) end
+
+  -- shell commands
+  if name == 'Bash' then
+    if d.test then
+      if not d.ok then
+        st.tests_failed = true
+        fire('tests_fail', function() juice.impact('#ff0033'); juice.popup_session(sid, 'TESTS RED', 'bad') end)
+      else
+        if st.tests_failed then
+          st.tests_failed = false
+          fire('red_to_green', function() big('GREEN', 'tests pass · ' .. name_of(sid), 'combo', 1600); juice.burst({ n = 40 }) end)
+        elseif not st.tested and st.edited then
+          fire('first_try', function() big('FIRST TRY', 'tests pass · ' .. name_of(sid), 'win', 1400); juice.coins({ n = 25 }) end)
+        end
+      end
+      st.tested = true
+    end
+    if danger(cmd) then
+      fire('danger_command', function() juice.impact('#ff0033'); banner.toast('⚠ DANGER · ' .. cmd, { kind = 'alert', ms = 6000 }); sound.play('alarm') end)
+    end
+    if d.ok and cmd:find('git%s+commit') then fire('commit', function() big('COMMITTED', name_of(sid), 'coin', 1500); juice.coins({ n = 20 }) end) end
+    if d.ok and cmd:find('git%s+push') then fire('push', function() big('SHIPPED', name_of(sid), 'streak', 1600, 3); juice.coins({ n = 40 }) end) end
+    if d.ok and cmd:find('gh%s+pr%s+create') then
+      fire('pr_opened', function()
+        big('PR OPENED', name_of(sid), 'jackpot', 2000, 3)
+        juice.coins({ n = 50 })
+        require('up.wingman').roll({ line = 'PR OPENED! SHIP IT, ROOKIE!' })
+      end)
+    end
+  end
+end
+
+local function hit_rules(e)
+  if e.d.pts >= 50 then meter_popup('+' .. require('up.sidebar').commas(e.d.pts), e.d.ok and 'gold' or 'bad') end
+end
+
+-- ---- F. turns ------------------------------------------------------------------------------
+
+local done_times = {}
+local function turn_rules(e)
+  local t, sid = e.d or {}, e.sid
+  local st = S(sid)
+  -- reset per-turn state
+  local tested_ok = st.tested and not st.tests_failed
+  st.tick, st.reads, st.tested, st.edited, st.tests_failed = 0, 0, false, false, false
+
+  -- multi-kills: other sessions finishing close together
+  local now = uv.now()
+  table.insert(done_times, now)
+  local recent = 0
+  for _, x in ipairs(done_times) do if now - x <= 5000 then recent = recent + 1 end end
+  while #done_times > 0 and now - done_times[1] > 5000 do table.remove(done_times, 1) end
+  if recent >= 3 and ok('triple_kill', 15000) then
+    fire('triple_kill', function() big('TRIPLE KILL', '3 agents done in 5s', 'streak', 2000, 3); juice.coins({ n = 60 }); flash.strobe(nil, 4) end)
+  elseif recent == 2 and ok('double_kill', 15000) then
+    fire('double_kill', function() big('DOUBLE KILL', '2 agents done in 5s', 'combo', 1600); juice.coins({ n = 30 }) end)
+  end
+
+  local ms, tools = t.ms or 0, t.tools or 0
+  if tools >= 50 then fire('big_turn', function() big('BIG TURN', tools .. ' tool calls', 'streak') end)
+  elseif tools >= 25 then fire('big_turn', function() big('BIG TURN', tools .. ' tool calls', 'combo') end) end
+  if ms >= 600000 then fire('marathon', function() big('MARATHON', string.format('%d min turn', math.floor(ms / 60000)), 'streak') end)
+  elseif ms > 0 and ms < 15000 and (t.added or 0) + (t.removed or 0) > 0 then
+    fire('speedrun', function() juice.popup_session(sid, string.format('SPEEDRUN %.0fs', ms / 1000), 'gold') end)
+  end
+  if tools >= 5 and (t.fail or 0) == 0 and tested_ok then
+    fire('flawless', function() big('FLAWLESS', string.format('%d tools · 0 failures · tests green', tools), 'win', 1500); juice.burst({ n = 30 }) end)
+  end
+
+  -- all clear: every open session idle or done
+  local list = require('up.sessions').list
+  if #list >= 2 then
+    local all = true
+    for _, s in ipairs(list) do
+      local r = stats.sessions[s.id]
+      if not s.exited and r and (r.state == 'busy' or r.state == 'waiting') then all = false end
+    end
+    if all and ok('all_clear', 10000) then fire('all_clear', function() banner.toast('ALL CLEAR · every agent is done', { kind = 'done' }); sound.play('coin') end) end
+  end
+end
+
+-- ---- G / H / I. sessions, context, money -----------------------------------------------------
+
+local ctx_seen = {}
+local function status_rules(e)
+  local rec = e.sid and stats.sessions[e.sid]
+  if not rec or not rec.ctx then return end
+  local prev = ctx_seen[e.sid] or 0
+  ctx_seen[e.sid] = rec.ctx
+  if prev < 90 and rec.ctx >= 90 then
+    fire('ctx_90', function() juice.impact('#ff0033'); banner.toast('DANGER ZONE · ' .. name_of(e.sid) .. ' context 90%', { kind = 'alert' }); sound.play('alarm') end)
+  elseif prev < 75 and rec.ctx >= 75 then
+    fire('ctx_75', function() banner.toast(name_of(e.sid) .. ' context 75%', { kind = 'warn' }) end)
+  elseif prev < 50 and rec.ctx >= 50 then
+    fire('ctx_50', function() juice.popup_session(e.sid, 'CTX 50%', 'info') end)
+  end
+end
+
+M.SPEND = { 1, 5, 10, 25, 50, 100, 250 }
+M.TOKENS = { 1e5, 1e6, 1e7, 1e8 }
+local spent_seen, tok_seen
+local function money_rules()
+  local t = stats.today()
+  spent_seen = spent_seen or t.cost
+  for _, m in ipairs(M.SPEND) do
+    if spent_seen < m and t.cost >= m then
+      fire('spend_' .. m, function() banner.toast(string.format('BIG SPENDER · $%d today', m), { kind = 'warn' }); juice.coins({ n = 15 + m }); sound.play('coin') end)
+    end
+  end
+  spent_seen = t.cost
+  local tok = t.tok_in + t.tok_out + t.tok_cache_read + t.tok_cache_write
+  tok_seen = tok_seen or tok
+  for _, m in ipairs(M.TOKENS) do
+    if tok_seen < m and tok >= m then
+      fire('tokens_' .. m, function() meter_popup(string.format('%s TOKENS TODAY', m >= 1e6 and (m / 1e6 .. 'M') or (m / 1e3 .. 'k')), 'info') end)
+    end
+  end
+  tok_seen = tok
+end
+
+local open_seen = 0
+local function sessions_rules()
+  local n = 0
+  for _, s in ipairs(require('up.sessions').list) do if not s.exited then n = n + 1 end end
+  for _, m in ipairs({ 3, 5, 8 }) do
+    if open_seen < m and n >= m then fire('full_house_' .. m, function() big('FULL HOUSE', n .. ' agents running', 'combo', 1500) end) end
+  end
+  open_seen = n
+end
+
+-- ---- setup ----------------------------------------------------------------------------------
+
+function M.setup()
+  if M._setup then return end
+  M._setup = true
+  combo.setup()
+  on('UserPromptSubmit', function(e, raw) prompt_rules(e, raw); sessions_rules() end)
+  on('up.combo', combo_step)
+  on('up.combo_end', combo_end)
+  on('up.combo_hit', hit_rules)
+  on('up.tool', tool_rules)
+  on('up.turn_done', turn_rules)
+  -- Esc / Ctrl-C: inside a tool call (is_interrupt) or between them (the Interrupt hook)
+  local function aborted(e)
+    if ok('abort' .. tostring(e.sid), 2000) then fire('interrupted', function() juice.popup_session(e.sid, 'ABORTED', 'bad'); sound.play('thud') end) end
+  end
+  on('up.interrupt', aborted)
+  on('Interrupt', aborted)
+  on('PreCompact', function() fire('memory_wipe', function() big('MEMORY WIPE', 'compacting context', 'boom', 1600, 3); flash.strobe(nil, 3) end) end)
+  on('SubagentStart', function(e)
+    local rec = stats.sessions[e.sid]
+    juice.popup_session(e.sid, '◆ SUBAGENT', 'info')
+    if rec and (rec.subagents_live or 0) >= 3 then fire('swarm', function() big('SWARM', rec.subagents_live .. ' subagents at once', 'streak', nil, 3) end) end
+  end)
+  on('PermissionRequest', function(e)
+    local cmd = e.d.tool_input and e.d.tool_input.command or ''
+    if danger(cmd) or cmd:find('terraform%s+apply') or cmd:find('kubectl%s+apply') or cmd:find('deploy') then
+      fire('scary_ask', function() juice.impact('#ff0033'); banner.toast('⚠ ' .. name_of(e.sid) .. ' wants to run: ' .. cmd, { kind = 'alert', ms = 7000 }) end)
+    end
+  end)
+  on('StatusLine', status_rules)
+  on('api_request', money_rules)
+  on('up.surge', function(e)
+    fire('surge', function()
+      banner.toast(string.format('▲ SURGE: %s %s in %ds · %.0f× normal', e.d.label, e.d.text, require('up.movers').WINDOW, e.d.heat), { kind = 'warn' })
+      flash.pulse({ duration = 700 })
+      sound.play('combo')
+    end)
+  end)
+end
+
+return M

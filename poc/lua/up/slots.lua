@@ -303,7 +303,7 @@ function M.pull(opts)
       sound.play('jackpot')
       flash.pulse({ duration = 2500 })
       flash.strobe(nil, 8)
-      banner.show('JACKPOT', { sub = string.format('+%d CREDITS · 7 7 7', st.payout), ms = 2600, sound = 'streak' })
+      banner.show('JACKPOT', { sub = string.format('+%d CREDITS · 7 7 7', st.payout), ms = 2600, sound = 'streak', now = true })
     elseif outcome == 'triple' then
       sound.play('win')
       flash.pulse({ duration = 1200 })

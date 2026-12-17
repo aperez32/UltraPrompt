@@ -57,6 +57,7 @@ end
 -- Re-render ~8 fps while anything animates (busy spinners, waiting blink).
 local ticker
 local function animating()
+  if require('up.combo').active() then return true end -- the combo meter drains
   for _, s in ipairs(M.list) do
     local rec = stats.sessions[s.id]
     if not s.exited and rec and (rec.state == 'busy' or rec.state == 'waiting') then return true end

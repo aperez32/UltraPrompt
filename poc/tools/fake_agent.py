@@ -11,8 +11,11 @@ it (event bus, stats, sidebar cards, alerts, dashboard) runs for real.
 Environment (set by ULTRAPROMPT for every session it starts):
   UP_TOKEN, UP_SESSION, OTEL_EXPORTER_OTLP_ENDPOINT
   UP_FAKE_NAME      label shown in the header
-  UP_FAKE_SCRIPT    scenario for the first prompt (api, frontend, infra);
-                    later prompts get a random one
+  UP_FAKE_SCRIPT    scenarios for the first prompts, in order, comma
+                    separated (api, frontend, infra, ship, chaos, brain,
+                    quick, finale); after that UP_FAKE_DEFAULT, or random
+  UP_FAKE_SPEND     dollars the "brain" scenario reports in one request
+  UP_FAKE_TOKENS    tokens the "brain" scenario reports
   UP_FAKE_SPEED     time multiplier (0.1 = ten times faster)
 """
 import json
@@ -23,11 +26,17 @@ import sys
 import time
 import urllib.request
 
+try:
+    import readline  # noqa: F401  (line editing, and no ~1KB cap on pasted prompts)
+except ImportError:
+    pass
+
 BASE = os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").rstrip("/")
 TOKEN = os.environ.get("UP_TOKEN", "")
 SID = os.environ.get("UP_SESSION", "fake")
 NAME = os.environ.get("UP_FAKE_NAME", "fake agent")
-SCRIPT = os.environ.get("UP_FAKE_SCRIPT", "")
+SCRIPT = [x for x in os.environ.get("UP_FAKE_SCRIPT", "").split(",") if x]
+DEFAULT = os.environ.get("UP_FAKE_DEFAULT", "")
 SPEED = float(os.environ.get("UP_FAKE_SPEED", "1") or 1)
 CWD = os.getcwd()
 MODEL = "fake-1"
@@ -246,6 +255,48 @@ def s_ask(cmd, then_lines, secs=1.5):
         result(l, GREEN)
     return True
 
+
+def s_ctx(pct):
+    """Context window fills up (reported through the status line)."""
+    STATE["ctx"] = pct
+    status()
+
+def s_compact():
+    hook("PreCompact", trigger="auto", custom_instructions="")
+    out(c(DIM, "✻ Compacting conversation…"))
+    work(1.5, "Compacting")
+    hook("PostCompact", trigger="auto")
+    STATE["ctx"] = 18
+    result("Compacted. Context back to 18%", CYAN)
+    status()
+
+def s_swarm(n, secs=2.5):
+    ids = []
+    for i in range(n):
+        ids.append(next_id())
+        hook("SubagentStart", agent_id=ids[-1], agent_type="general-purpose")
+        tool_line("Task", f"subagent {i + 1}: explore part {i + 1}")
+    work(secs, "Delegating")
+    for a in ids:
+        hook("SubagentStop", agent_id=a, agent_type="general-purpose")
+    result(f"{n} subagents done (11 tool uses · 38k tokens)")
+
+def s_web(url, secs=0.8):
+    run_tool("WebFetch", {"url": url, "prompt": "summarize"}, url, secs,
+             response={"bytes": 48213, "code": 200}, show=[("Received 47KB (200 OK)", DIM)])
+
+def s_plan(secs=0.5):
+    run_tool("ExitPlanMode", {"plan": "1. migrate 2. test 3. ship"}, "plan ready", secs, response={"approved": True},
+             show=[("User approved the plan", GREEN)])
+
+def s_spend():
+    cost = float(os.environ.get("UP_FAKE_SPEND", "0") or 0)
+    tokens = int(float(os.environ.get("UP_FAKE_TOKENS", "0") or 0))
+    if cost <= 0 and tokens <= 0:
+        return api()
+    STATE["cost"] += cost
+    api_request(round(cost, 4), max(1000, tokens // 10), max(500, tokens // 20), max(0, tokens - tokens // 10 - tokens // 20))
+
 # ---- scenarios ----------------------------------------------------------------
 
 def sc_api():
@@ -306,7 +357,76 @@ def sc_random():
             work(random.uniform(0.3, 1.0)); api()
     say(random.choice(["Done.", "All set. Nothing exploded.", "Finished. That was easy.", "Done, and the tests agree."]))
 
-SCENARIOS = {"api": sc_api, "frontend": sc_frontend, "infra": sc_infra}
+
+def sc_ship():
+    """Clean release: first-try tests, commit, push, PR (FIRST TRY, FLAWLESS, COMMITTED, SHIPPED, PR OPENED)."""
+    work(0.8); api()
+    s_read("CHANGELOG.md", 80)
+    s_edit("src/version.ts", 2, 1, ['export const VERSION = "1.0.0"'], 0.5)
+    s_write("docs/release-notes.md", 40)
+    s_edit("CHANGELOG.md", 14, 0, ["## 1.0.0", "- rate limiting", "- sticky navbar"], 0.6)
+    s_bash("npm test", True, ["Tests: 48 passed, 48 total"], 1.2)
+    api()
+    s_bash('git add -A && git commit -m "release 1.0.0"', True, ["[main 4f2c1aa] release 1.0.0", " 4 files changed, 57 insertions(+), 1 deletion(-)"], 0.6)
+    s_bash("git push origin main", True, ["To github.com:you/weekend-project.git", "   9b1e0c2..4f2c1aa  main -> main"], 0.9)
+    s_bash("gh pr create --fill", True, ["https://github.com/you/weekend-project/pull/1"], 0.8)
+    api()
+    say("Released 1.0.0: tests green, committed, pushed, and the PR is open.")
+
+def sc_chaos():
+    """Everything goes wrong, loudly (TILT, danger, HUGE EDIT, MONSTER DIFF, DEMOLITION, BIG TURN)."""
+    work(0.6); api()
+    for _ in range(3):
+        s_bash("npm run build", False, ["error TS2345: Argument of type 'string' is not assignable", "Found 1 error."], 0.6)
+    work(0.5, "Panicking")
+    s_bash("rm -rf build dist node_modules/.cache", True, [], 0.4)
+    s_edit("src/legacy/everything.ts", 230, 40, ["// rewritten from scratch", "export * from './new'"], 0.9)
+    s_edit("src/generated/schema.ts", 1100, 180, ["export const schema = {", "  // 1,100 lines of generated types"], 1.2)
+    s_edit("src/old/kitchen-sink.ts", 20, 340, ["// what remains"], 0.7)
+    for i in range(9):
+        s_grep(f"import .* from './old/{i}'", random.randint(1, 4), 0.12)
+        s_read(f"src/old/part{i}.ts", random.randint(20, 90), 0.12)
+    api()
+    say("The build passes now. I deleted some things. You probably did not need them.")
+
+def sc_brain():
+    """Deep thinking: research, the web, a plan, a swarm, context filling up and a compaction, big spend."""
+    work(0.6); api()
+    for f in ["src/app.ts", "src/db.ts", "src/routes/users.ts", "lib/cache.py", "cmd/main.go", "README.md"]:
+        s_read(f, random.randint(40, 300), 0.25)
+    s_web("https://docs.example.com/migrations")
+    s_ctx(55)
+    s_plan()
+    s_swarm(3)
+    s_ctx(78)
+    work(0.6, "Synthesizing")
+    s_spend()
+    s_ctx(93)
+    s_compact()
+    s_edit("src/db/migrate.ts", 36, 4, ["export async function migrate(db) {", "  await db.schema.alter(…)"], 0.6)
+    say("Researched the migration, planned it, had three subagents map the codebase, and wrote it. Context got tight, so I compacted.")
+
+def sc_quick():
+    work(0.4); api(0.002)
+    s_edit(random.choice(FILES), random.randint(3, 12), random.randint(0, 3), ["// tweak"], 0.3)
+    say(random.choice(["Done.", "Fixed.", "Tweaked.", "There you go."]))
+
+def sc_slow():
+    """A longer turn (the demo interrupts this one)."""
+    work(2.0); api(0.003)
+    s_read("src/app.ts", 120, 1.5)
+    work(3.0, "Overthinking")
+    say("Done, eventually.")
+
+def sc_finale():
+    """Same fixed timing in every agent, so they finish together (TRIPLE KILL)."""
+    work(0.5, "Shipping")
+    s_edit("src/final.ts", 5, 1, ["// the last line of the weekend"], 0.4)
+    s_bash("npm test", True, ["Tests: 52 passed, 52 total"], 0.6)
+    say("Shipped.")
+
+SCENARIOS = {"api": sc_api, "frontend": sc_frontend, "infra": sc_infra, "ship": sc_ship, "chaos": sc_chaos,
+             "brain": sc_brain, "quick": sc_quick, "slow": sc_slow, "finale": sc_finale, "random": sc_random}
 
 # ---- main loop ------------------------------------------------------------------
 
@@ -323,7 +443,6 @@ def main():
     header()
     hook("SessionStart", source="startup", model=MODEL)
     status()
-    first = True
     while True:
         try:
             prompt = input(c(BOLD, "❯ "))
@@ -337,8 +456,8 @@ def main():
             continue
         out()
         hook("UserPromptSubmit", prompt=prompt)
-        scenario = SCENARIOS.get(SCRIPT) if first else None
-        first = False
+        name = SCRIPT.pop(0) if SCRIPT else DEFAULT
+        scenario = SCENARIOS.get(name)
         try:
             (scenario or sc_random)()
             hook("Stop", stop_hook_active=False)

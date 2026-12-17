@@ -27,9 +27,40 @@ local function center_line(s, w)
   return string.rep(' ', left) .. s .. string.rep(' ', pad - left)
 end
 
--- opts: { sub = 'smaller line', ms = 1800, shake = 8 (frames), sound = 'combo' }
+-- Banners queue instead of wiping each other out: one shows at a time; the
+-- next starts when it ends (most important tier first), shorter while others
+-- wait; past MAX_QUEUE the least important waiting one is dropped.
+-- opts.now = true shows immediately.
+M.MAX_QUEUE = 5
+local queue = {}
+-- most important first (opts.tier, default 2), oldest first within a tier
+local function take(pred_best)
+  local best
+  for i, q in ipairs(queue) do
+    if not best or pred_best(q, queue[best]) then best = i end
+  end
+  return table.remove(queue, best)
+end
+local function tier(q) return q.opts.tier or 2 end
+local function show_next()
+  if current or #queue == 0 then return end
+  local nxt = take(function(a, b) return tier(a) > tier(b) end)
+  local o = vim.deepcopy(nxt.opts)
+  if #queue > 0 then o.ms = math.min(o.ms or 1800, 1100) end -- hurry while others wait
+  o.now = true
+  M.show(nxt.text, o)
+end
+function M.queued() return #queue end
+
+-- opts: { sub = 'smaller line', ms = 1800, shake = 8 (frames), sound = 'combo', tier = 2, now }
 function M.show(text, opts)
   opts = opts or {}
+  if current and not opts.now then
+    table.insert(queue, { text = text, opts = opts })
+    -- full: drop the least important (the oldest of those)
+    while #queue > M.MAX_QUEUE do take(function(a, b) return tier(a) < tier(b) end) end
+    return nil
+  end
   if current then current.close() end
 
   local big = font.render(text)
@@ -66,6 +97,7 @@ function M.show(text, opts)
     anim.close_win(win)
     if api.nvim_buf_is_valid(buf) then api.nvim_buf_delete(buf, { force = true }) end
     if current == h then current = nil end
+    vim.schedule(show_next)
   end
   loop = anim.every(50, function(frame)
     h.frames = frame

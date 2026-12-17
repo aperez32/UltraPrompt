@@ -143,6 +143,21 @@ M.effects = {
   end,
 }
 
+-- Rising pentatonic notes: note1..note16 for combo steps, tick1..tick16
+-- (short, soft) for tool calls. Any run of them sounds like a climb.
+local PENTA = { 0, 2, 4, 7, 9 }
+function M.pitch(i)
+  local octave, deg = math.floor((i - 1) / 5), (i - 1) % 5
+  return 523.25 * 2 ^ ((octave * 12 + PENTA[deg + 1]) / 12)
+end
+for i = 1, 16 do
+  M.effects['note' .. i] = function() return seq({ { M.pitch(i), 0.05 }, { M.pitch(i + 2), 0.16 } }, square, 0.2) end
+  M.effects['tick' .. i] = function()
+    local ph, f = 0, M.pitch(i + 2)
+    return synth(0.045, function(_, p) ph = ph + f / RATE; return sine(ph) * 0.18 * (1 - p) end)
+  end
+end
+
 function M.path(name)
   local p = sfx_dir() .. '/' .. name .. '.wav'
   if not uv.fs_stat(p) then

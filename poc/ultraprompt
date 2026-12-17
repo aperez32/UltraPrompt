@@ -2,10 +2,14 @@
 # Launch the ULTRAPROMPT proof of concept. Separate config/data from your own
 # Neovim via NVIM_APPNAME.
 #   poc/ultraprompt          the app
-#   poc/ultraprompt --demo   the demo: fake agents, no tokens, its own history
+#   poc/ultraprompt --demo   demo 1, the workday: fake agents, no tokens, its own history
+#   poc/ultraprompt --demo2  demo 2, chaos mode
 DIR="$(cd "$(dirname "$0")" && pwd)"
-if [ "${1:-}" = "--demo" ]; then
-  shift
-  UP_DEMO=1 UP_NO_IDE=1 NVIM_APPNAME=ultraprompt-demo exec nvim -u "$DIR/init.lua" -c "lua require('up.demo').run()" "$@"
-fi
+case "${1:-}" in
+  --demo|--demo1|--demo2)
+    N=1; [ "$1" = "--demo2" ] && N=2
+    shift
+    UP_DEMO=1 UP_NO_IDE=1 NVIM_APPNAME=ultraprompt-demo exec nvim -u "$DIR/init.lua" -c "lua require('up.demo').run({ which = $N })" "$@"
+    ;;
+esac
 NVIM_APPNAME=ultraprompt-poc exec nvim -u "$DIR/init.lua" "$@"
