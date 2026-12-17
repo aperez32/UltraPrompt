@@ -810,6 +810,53 @@ T.test('human: the switch ladder runs all the way to 120 in one burst, and reset
   require('up.banner').clear()
 end)
 
+
+T.test('human: Ctrl-Enter on a queued prompt is SEND NOW (and only then)', function()
+  local sessions, stats, events, human = require('up.sessions'), require('up.stats'), require('up.events'), require('up.human')
+  local banner = require('up.banner')
+  fresh()
+  sessions.open_sidebar()
+  local s = sessions.new({ name = 'busy-one', cmd = { 'sh', '-c', 'exec cat' } })
+  local seen = {}
+  local function spy(e) seen[#seen + 1] = e.kind .. ':' .. (e.d.n or e.d.queued or '') end
+  events.on('up.queued', spy)
+  events.on('up.send_now', spy)
+  local shown = {}
+  local orig = banner.show
+  banner.show = function(t, o) shown[#shown + 1] = t; return orig(t, o) end
+  sessions.switch(sessions.index(s))
+  vim.cmd.startinsert()
+  T.sleep(100)
+  -- nothing queued yet: Ctrl-Enter is just a key
+  api.nvim_input('<C-CR>')
+  T.sleep(100)
+  T.eq(#seen, 0, 'no queue, no SEND NOW')
+  -- the agent works; a prompt sent now waits in line
+  stats.set_state(stats.session(s.id), 'busy')
+  api.nvim_input('also fix the tests<CR>')
+  T.wait(1000, function() return #seen == 1 end, 'queued')
+  T.eq(seen[1], 'up.queued:1', 'one queued')
+  api.nvim_input('<C-CR>')
+  T.wait(1000, function() return #seen == 2 end, 'send now')
+  T.eq(seen[2], 'up.send_now:1', 'SEND NOW with the queued prompt')
+  T.wait(1000, function() return vim.tbl_contains(shown, 'SEND NOW') end, 'the slam')
+  T.eq(human.queued[s.id], 0, 'the queue is spent')
+  api.nvim_input('<C-CR>')
+  T.sleep(150)
+  T.eq(#seen, 2, 'nothing left to force')
+  -- a finished turn clears what was queued
+  api.nvim_input('one more<CR>')
+  T.wait(1000, function() return (human.queued[s.id] or 0) == 1 end, 'queued again')
+  events.emit({ src = 'up', sid = s.id, kind = 'up.turn_done', d = {} })
+  T.eq(human.queued[s.id], nil, 'cleared when the turn ends')
+  banner.show = orig
+  events.off('up.queued', spy)
+  events.off('up.send_now', spy)
+  vim.cmd.stopinsert()
+  banner.clear()
+  fresh()
+end)
+
 T.test('telemetry: hooks arrive over HTTP; wrong token is rejected', function()
   local events = require('up.events')
   local telemetry = require('up.telemetry')

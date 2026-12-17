@@ -386,6 +386,29 @@ end
 
 -- ---- K. the human (up.human) -----------------------------------------------------------------
 
+-- a prompt waiting in line, then Ctrl-Enter forcing it through: SLAM
+local function queued_prompt(e)
+  juice.popup_session(e.sid, 'QUEUED ×' .. (e.d.n or 1), 'info')
+  sound.play('blip')
+end
+local send_now_times = {}
+local function send_now(e)
+  local now = uv.now()
+  table.insert(send_now_times, now)
+  while now - send_now_times[1] > 120000 do table.remove(send_now_times, 1) end
+  local n = #send_now_times
+  local sub = e.d.tool and ('cutting in front of ' .. e.d.tool) or 'cutting the line'
+  if (e.d.queued or 1) > 1 then sub = sub .. ' · ' .. e.d.queued .. ' prompts' end
+  fire('send_now', function()
+    banner.show(n > 1 and ('SEND NOW ×' .. n) or 'SEND NOW', { sub = sub, style = 'slam', now = true, ms = 1400, tier = 3, sound = 'boom' })
+    juice.impact('#ffffff')
+    juice.shake(n > 2 and 600 or 350)
+    flash.pulse({ duration = 700 })
+    sound.play('zap')
+    juice.popup_session(e.sid, '⏩ SEND NOW', 'gold')
+  end)
+end
+
 -- every switch ticks, higher the faster you go; the card you land on shows the count
 local function switch_tick(e)
   local n = e.d.n or 1
@@ -572,6 +595,8 @@ function M.setup()
   require('up.xp').setup()
   require('up.achievements').setup()
   on('up.xp', xp_gain)
+  on('up.queued', queued_prompt)
+  on('up.send_now', send_now)
   on('up.level', level_up)
   -- where you stand, a moment after startup (unfinished business, TACTICS.md #16)
   vim.defer_fn(function()

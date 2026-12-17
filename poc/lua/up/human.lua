@@ -9,6 +9,8 @@
 --
 -- Emits:
 --   up.switch        { from, to, n (switches in this burst), gap }
+--   up.queued        { n }  a prompt sent while the agent works (it waits in line)
+--   up.send_now      { queued, tool }  Ctrl-Enter forced the queued prompt(s) in
 --   up.switch_frenzy { n, step }  n switches in one burst, at each FRENZY step
 --                    (a burst lasts while switches come within BURST_GAP)
 --   up.ping_pong     { n, a, b }  bouncing between the same two sessions
@@ -123,11 +125,30 @@ local function in_session()
   return api.nvim_get_mode().mode == 't' and vim.b.up_session ~= nil
 end
 
+-- prompts queued per session: Enter on a typed prompt while its agent works
+local queued = {}
+M.queued = queued
+local CTRL_CR = vim.keycode('<C-CR>')
+
 local function on_key(_, typed)
   if typed == nil or typed == '' then return end -- keys from mappings, not your hands
   local t = uv.now()
   M.last_key = t
   idle_fired = false
+
+  -- Ctrl-Enter: SEND NOW, forcing the queued prompt(s) in (only if there are any)
+  if typed == CTRL_CR then
+    if in_session() then
+      local sid = vim.b.up_session
+      if (queued[sid] or 0) > 0 then
+        local rec = require('up.stats').sessions[sid]
+        emit_later('up.send_now', { queued = queued[sid], tool = rec and rec.tool and rec.tool.name }, sid)
+        queued[sid] = 0
+      end
+    end
+    typing.reset()
+    return
+  end
 
   -- Esc / Ctrl-C mashing
   if typed == '\27' or typed == '\3' then
@@ -148,6 +169,15 @@ local function on_key(_, typed)
   bs_run = 0
 
   if typed == '\r' then
+    -- a prompt sent while the agent is still working waits in its queue
+    if in_session() and typing.chars > 0 then
+      local sid = vim.b.up_session
+      local rec = require('up.stats').sessions[sid]
+      if rec and rec.state == 'busy' then
+        queued[sid] = (queued[sid] or 0) + 1
+        emit_later('up.queued', { n = queued[sid] }, sid)
+      end
+    end
     if in_session() and typing.chars >= M.MIN_CHARS and typing.ms >= M.MIN_TYPE_MS then
       local wpm = math.floor(typing.chars / 5 / (typing.ms / 60000) + 0.5)
       if wpm <= M.MAX_WPM then emit_later('up.typing', { wpm = wpm, chars = typing.chars }, vim.b.up_session) end
@@ -198,6 +228,10 @@ function M.setup()
   M.ns = vim.on_key(on_key, api.nvim_create_namespace('up.human'))
   api.nvim_create_autocmd('FocusLost', { callback = function() M.focus(false) end })
   api.nvim_create_autocmd('FocusGained', { callback = function() M.focus(true) end })
+  -- queued prompts go through when the turn ends (or is cut short)
+  for _, k in ipairs({ 'up.turn_done', 'up.turn_failed', 'up.interrupt', 'Interrupt' }) do
+    events.on(k, function(e) if e.sid then queued[e.sid] = nil end end)
+  end
   events.on('up.turn_done', function(e)
     watch[e.sid] = nil
     if away_at then done_away = done_away + 1 end

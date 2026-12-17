@@ -39,6 +39,8 @@ M.LIST = {
   -- switching around
   { id = 'surfer', name = 'Channel Surfer', desc = 'Switch sessions 5 times in one burst', rarity = 'common', rule = 'channel_surfing' },
   { id = 'indecisive', name = 'Indecisive', desc = 'Switch sessions 20 times in one burst', rarity = 'epic', rule = 'cant_decide', secret = true },
+  { id = 'cutinline', name = 'Cut in Line', desc = 'Force a queued prompt through with Ctrl-Enter', rarity = 'common', rule = 'send_now' },
+  { id = 'nopatience', name = 'No Patience', desc = 'Force queued prompts through 25 times', rarity = 'rare', rule = 'send_now', count = 25 },
   { id = 'vertigo', name = 'Vertigo', desc = 'Switch sessions 120 times in one burst', rarity = 'legendary', rule = 'vertigo', secret = true },
   { id = 'tabletennis', name = 'Table Tennis', desc = 'Bounce between two sessions six times', rarity = 'rare', rule = 'ping_pong' },
   { id = 'tour', name = 'Grand Tour', desc = 'Check on every agent (3+) in a few seconds', rarity = 'rare', rule = 'grand_tour' },
