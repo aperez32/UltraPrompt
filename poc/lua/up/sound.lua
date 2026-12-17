@@ -226,13 +226,36 @@ end
 -- never looked up), out (render to file instead of speaking), rate,
 -- on_exit(code, ms) }. When muted (and not
 -- rendering to a file) it fakes the duration so animations still run.
+-- Voices have a rank (opts.priority, default 1; DAEMON is 2). A line never
+-- cuts off a higher-ranked one: it waits until that one ends, and is dropped
+-- if that takes more than M.WAIT_MS. Equal or higher rank interrupts.
+M.WAIT_MS = 5000
+local waiting = nil -- { text, opts, at }
+
 function M.say(text, opts)
   opts = opts or {}
+  local prio = opts.priority or 1
+  if speech and (speech.priority or 1) > prio then
+    waiting = { text = text, opts = opts, at = uv.now() } -- the latest one waits
+    return nil
+  end
+  local done = opts.on_exit
+  opts = vim.tbl_extend('force', opts, {
+    on_exit = function(code, ms)
+      if done then done(code, ms) end
+      -- the line that waited for this one, if it isn't stale
+      local w = waiting
+      if w and not M.speaking() then
+        waiting = nil
+        if uv.now() - w.at <= M.WAIT_MS then M.say(w.text, w.opts) end
+      end
+    end,
+  })
   M.stop_speech()
   if M.muted and not opts.out then
     local timer = uv.new_timer()
     local id = {}
-    speech = { fake = timer, id = id }
+    speech = { fake = timer, id = id, priority = prio }
     timer:start(math.max(400, #text * 55), 0, function()
       timer:close()
       vim.schedule(function()
@@ -258,7 +281,7 @@ function M.say(text, opts)
       if speech and speech.id == id then speech = nil end
       if opts.on_exit then opts.on_exit(code, ms) end
     end)
-    speech = { handle = h, id = id }
+    speech = { handle = h, id = id, priority = prio }
   end
   start(opts.voice or M.voice)
   return speech

@@ -85,6 +85,30 @@ T.test('figlet: fonts render, honor their layout, and skip fonts missing charact
   for _, l in ipairs(figlet.render('X8', 'ansi_shadow')) do T.out('       ' .. l) end
 end)
 
+
+T.test('sound: the wingman never cuts DAEMON off; his line waits, stale ones are dropped', function()
+  local sound = require('up.sound')
+  local order = {}
+  local function line(name, prio, len)
+    sound.say(string.rep('x', len), { priority = prio, on_exit = function() order[#order + 1] = name end })
+  end
+  line('daemon', 2, 30)   -- ~1.6s of (muted, timed) speech
+  T.sleep(200)
+  line('wingman', 1, 8)   -- must wait, not interrupt
+  T.wait(5000, function() return #order == 2 end, 'both spoke')
+  T.eq(table.concat(order, ','), 'daemon,wingman', 'DAEMON finished first, then the wingman')
+  -- DAEMON still interrupts DAEMON, and a line that waited too long is dropped
+  order = {}
+  local wait = sound.WAIT_MS
+  sound.WAIT_MS = 100
+  line('daemon-long', 2, 20)
+  line('wingman-stale', 1, 8)
+  T.wait(4000, function() return #order >= 1 end, 'daemon done')
+  T.sleep(800)
+  sound.WAIT_MS = wait
+  T.eq(table.concat(order, ','), 'daemon-long', 'the stale wingman line was dropped')
+end)
+
 T.test('banner: ten styles, placed around the stage, two at a time, the rest queued', function()
   local banner = require('up.banner')
   banner.clear()

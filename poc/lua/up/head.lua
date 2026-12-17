@@ -319,6 +319,7 @@ function M.speak(text, opts)
 
   sound.say(text, {
     out = opts.out,
+    priority = 2, -- the wingman waits for DAEMON to finish
     on_exit = function()
       if state ~= s then return end
       s.speaking = false
