@@ -13,7 +13,7 @@ M.SIZES = {
 
 function M.dir() return require('up').root .. '/.deps/fonts' end
 
-local function chars(s) return vim.fn.split(s, '\\zs') end
+local chars = require('up.anim').chars
 
 -- Load a font: { height, hardblank, glyphs = { [byte] = { rows of char arrays } } }
 function M.font(name)

@@ -52,8 +52,8 @@ function M.popup(text, opts)
       pcall(api.nvim_buf_delete, buf, { force = true })
       return false
     end
-    api.nvim_win_set_config(win, { relative = 'editor', row = math.max(0, row0 - math.floor(rise * p + 0.5)), col = col })
-    if p > 0.7 then vim.wo[win].winhighlight = 'NormalFloat:UpPopFade' end
+    anim.place(win, { relative = 'editor', row = math.max(0, row0 - math.floor(rise * p + 0.5)), col = col })
+    if p > 0.7 then anim.winhl(win, 'NormalFloat:UpPopFade') end
   end)
   return win
 end
@@ -129,12 +129,11 @@ local function step()
     for r = 1, H do empty[r] = '' end
     api.nvim_buf_set_lines(L.buf, 0, -1, false, empty)
   end
-  api.nvim_buf_clear_namespace(L.buf, L.ns, 0, -1)
+  local virt = {}
   for r, row in pairs(grid) do
-    for c, p in pairs(row) do
-      pcall(api.nvim_buf_set_extmark, L.buf, L.ns, r, 0, { virt_text = { { p.ch, p.hl } }, virt_text_pos = 'overlay', virt_text_win_col = c })
-    end
+    for c, p in pairs(row) do virt[#virt + 1] = { r, c, p.ch, p.hl } end
   end
+  require('up.paint').set(L.buf, nil, virt)
   if #particles == 0 then close_layer(); loop = nil; return false end
 end
 
@@ -215,7 +214,7 @@ function M.shake(ms)
     for _, x in ipairs(wins) do
       if api.nvim_win_is_valid(x.w) then
         local d = done and { 0, 0 } or JIT[frame % #JIT + 1]
-        pcall(api.nvim_win_set_config, x.w, { relative = 'editor', row = math.max(0, x.row + d[1]), col = math.max(0, x.col + d[2]) })
+        pcall(anim.place, x.w, { relative = 'editor', row = math.max(0, x.row + d[1]), col = math.max(0, x.col + d[2]) })
       end
     end
     if done then return false end

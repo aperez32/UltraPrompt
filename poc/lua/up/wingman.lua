@@ -38,7 +38,7 @@ function M.roll(opts)
 
   r.view = model3d.window({
     obj = model3d.models() .. '/spacekit/Models/OBJ format/craft_speederA.obj',
-    w = w, h = h, zoom = 150, ms = 40, row = row, col = 0, zindex = 220, hl = 'NormalFloat:UpWing',
+    w = w, h = h, zoom = 150, ms = 40, step = 6, row = row, col = 0, zindex = 220, hl = 'NormalFloat:UpWing',
     pose = function(t)
       local p = t / dur
       if p >= 1 then return false end

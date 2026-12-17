@@ -155,18 +155,16 @@ local function open(rect, lines, o)
     height = math.max(1, rect.h - (o.border and 2 or 0)), style = 'minimal', border = o.border or 'none',
     zindex = o.zindex or 250, focusable = false, noautocmd = true,
   })
-  if o.hl then vim.wo[win].winhighlight = o.hl end
+  if o.hl then anim.winhl(win, o.hl) end
   if o.blend then vim.wo[win].winblend = o.blend end
   return win, buf
 end
 
 local function paint(buf, rows) -- rows: { [row] = hl } whole-line highlights (0-based rows)
   if not api.nvim_buf_is_valid(buf) then return end
-  api.nvim_buf_clear_namespace(buf, ns, 0, -1)
-  local lines = api.nvim_buf_get_lines(buf, 0, -1, false)
-  for r, hl in pairs(rows) do
-    if lines[r + 1] then pcall(api.nvim_buf_set_extmark, buf, ns, r, 0, { end_col = #lines[r + 1], hl_group = hl }) end
-  end
+  local spans = {}
+  for r, hl in pairs(rows) do spans[#spans + 1] = { r, 0, -1, hl } end
+  require('up.paint').set(buf, spans)
 end
 
 local function ease_out(p) return 1 - (1 - p) ^ 3 end
@@ -197,9 +195,9 @@ S.slam = function(h, c)
     local rows = {}
     for i = 1, n do rows[i - 1] = 'UpBanner' .. ((i + frame) % #M.RAINBOW + 1) end
     paint(h.buf, rows)
-    vim.wo[h.win].winhighlight = 'NormalFloat:UpBannerBg,FloatBorder:UpBannerBorder' .. (frame % #M.RAINBOW + 1)
+    anim.winhl(h.win, 'NormalFloat:UpBannerBg,FloatBorder:UpBannerBorder' .. (frame % #M.RAINBOW + 1))
     local d = frame <= 8 and JIT[frame % #JIT + 1] or { 0, 0 }
-    api.nvim_win_set_config(h.win, { relative = 'editor', row = rect.row + d[1], col = rect.col + d[2] })
+    anim.place(h.win, { relative = 'editor', row = rect.row + d[1], col = rect.col + d[2] })
   end
 end
 
@@ -215,14 +213,14 @@ S.stamp = function(h, c)
   local base = 'NormalFloat:UpBan_' .. tone .. 'Bg,FloatBorder:UpBan_' .. tone .. 'A'
   return function(frame, e)
     if frame == 3 then
-      vim.wo[h.win].winhighlight = base
+      anim.winhl(h.win, base)
       local rows = {}
       for i = 1, #lines do rows[i - 1] = 'UpBan_' .. tone .. 'A' end
       paint(h.buf, rows)
     end
     local d = (frame == 3 and { 1, 1 }) or (frame == 4 and { -1, 0 }) or { 0, 0 }
-    api.nvim_win_set_config(h.win, { relative = 'editor', row = rect.row + d[1], col = rect.col + d[2] })
-    if e > c.ms - 300 then vim.wo[h.win].winhighlight = 'NormalFloat:UpBanDim,FloatBorder:UpBanDim' end
+    anim.place(h.win, { relative = 'editor', row = rect.row + d[1], col = rect.col + d[2] })
+    if e > c.ms - 300 then anim.winhl(h.win, 'NormalFloat:UpBanDim,FloatBorder:UpBanDim') end
   end
 end
 
@@ -235,13 +233,13 @@ local function clipped(h, lines, row, col)
   local vw = math.min(w - c0, W - math.max(col, 0))
   local vh = math.min(n - r0, H - math.max(row, 0))
   if vw < 1 or vh < 1 then
-    if api.nvim_win_is_valid(h.win) then api.nvim_win_set_config(h.win, { hide = true }) end
+    if api.nvim_win_is_valid(h.win) then anim.place(h.win, { hide = true }) end
     return false
   end
   local out = {}
   for i = 1, vh do out[i] = cpart(lines[r0 + i] or '', c0, vw) end
   api.nvim_buf_set_lines(h.buf, 0, -1, false, out)
-  api.nvim_win_set_config(h.win, { relative = 'editor', row = math.max(row, 0), col = math.max(col, 0), width = vw, height = vh, hide = false })
+  anim.place(h.win, { relative = 'editor', row = math.max(row, 0), col = math.max(col, 0), width = vw, height = vh, hide = false })
   return true, r0
 end
 
@@ -312,13 +310,13 @@ S.neon = function(h, c)
   return function(frame)
     local on = POWER[frame] or (math.random() > 0.08 and 1 or 0)
     if on == 1 then
-      vim.wo[h.win].winhighlight = 'NormalFloat:UpBan_hotBg,FloatBorder:UpBan_hotA'
+      anim.winhl(h.win, 'NormalFloat:UpBan_hotBg,FloatBorder:UpBan_hotA')
       local rows = {}
       for i = 1, n do rows[i - 1] = (i + math.floor(frame / 6)) % 2 == 0 and 'UpBan_hotA' or 'UpBan_hotB' end
       if c.sub then rows[#body - 1] = 'UpBan_hotB' end
       paint(h.buf, rows)
     else
-      vim.wo[h.win].winhighlight = 'NormalFloat:UpBanDim,FloatBorder:UpBanDim'
+      anim.winhl(h.win, 'NormalFloat:UpBanDim,FloatBorder:UpBanDim')
       paint(h.buf, {})
     end
   end
@@ -337,7 +335,7 @@ S.glitch = function(h, c)
     local out, rows = {}, {}
     for i, l in ipairs(body) do
       if i > #lines then out[i] = l; rows[i - 1] = 'UpBan_badB' goto continue end -- the subtitle stays readable
-      local chars = vim.fn.split(l, '\\zs')
+      local chars = require('up.anim').chars(l)
       if math.random() < 0.06 * #chars / 10 then
         for _ = 1, math.random(1, 4) do chars[math.random(#chars)] = GL[math.random(#GL)] end
       end
@@ -352,7 +350,7 @@ S.glitch = function(h, c)
     api.nvim_buf_set_lines(h.buf, 0, -1, false, out)
     paint(h.buf, rows)
     local j = math.random() < 0.4 and { math.random(-1, 1), math.random(-2, 2) } or { 0, 0 }
-    api.nvim_win_set_config(h.win, { relative = 'editor', row = rect.row + j[1], col = rect.col + j[2] })
+    anim.place(h.win, { relative = 'editor', row = rect.row + j[1], col = rect.col + j[2] })
   end
 end
 
@@ -427,11 +425,11 @@ S.zoom = function(h, c)
       cur = i
       local b = bodies[i]
       api.nvim_buf_set_lines(h.buf, 0, -1, false, b.body)
-      api.nvim_win_set_config(h.win, { relative = 'editor', width = b.w, height = #b.body,
+      anim.place(h.win, { relative = 'editor', width = b.w, height = #b.body,
         row = math.max(0, cr - math.floor((#b.body + 2) / 2)), col = math.max(0, cc - math.floor((b.w + 2) / 2)) })
-      if i == #bodies then vim.wo[h.win].winhighlight = 'NormalFloat:UpBanWhite,FloatBorder:UpBanWhite' end
+      if i == #bodies then anim.winhl(h.win, 'NormalFloat:UpBanWhite,FloatBorder:UpBanWhite') end
     elseif i == #bodies then
-      vim.wo[h.win].winhighlight = 'NormalFloat:UpBannerBg,FloatBorder:UpBannerBorder' .. (frame % #M.RAINBOW + 1)
+      anim.winhl(h.win, 'NormalFloat:UpBannerBg,FloatBorder:UpBannerBorder' .. (frame % #M.RAINBOW + 1))
     end
     local rows = {}
     for r = 1, bodies[i].n do rows[r - 1] = 'UpBanner' .. ((r + frame) % #M.RAINBOW + 1) end
@@ -449,7 +447,7 @@ S.assemble = function(h, c)
   -- each inked cell flies from a random spot to its place
   local cells = {}
   for r, l in ipairs(body) do
-    for ci, ch in ipairs(vim.fn.split(l, '\\zs')) do
+    for ci, ch in ipairs(require('up.anim').chars(l)) do
       if ch ~= ' ' then
         cells[#cells + 1] = { ch = ch, tr = rect.row + r - 1 - A.row, tc = rect.col + ci - 1 - A.col,
           sr = math.random(0, A.h - 1), sc = math.random(0, A.w - 1), hl = r <= #lines and ('UpBanRain' .. (r % #M.RAINBOW + 1)) or 'UpBanRain3' }
@@ -470,7 +468,7 @@ S.assemble = function(h, c)
             g = 30, life = 1.0, ch = cell.ch, hl = cell.hl }
         end
         require('up.juice').spawn(list)
-        api.nvim_buf_clear_namespace(h.buf, ns, 0, -1)
+        require('up.paint').clear(h.buf)
       end
       return
     end
@@ -491,13 +489,14 @@ S.assemble = function(h, c)
       for r = 1, A.h do empty[r] = '' end
       api.nvim_buf_set_lines(h.buf, 0, -1, false, empty)
     end
-    api.nvim_buf_clear_namespace(h.buf, ns, 0, -1)
+    local virt = {}
     for r, row in pairs(grid) do
       for col, cell in pairs(row) do
         local hl = (p >= 1 and frame % 4 < 2) and ('UpBanRain' .. ((r + frame) % #M.RAINBOW + 1)) or cell.hl
-        pcall(api.nvim_buf_set_extmark, h.buf, ns, r, 0, { virt_text = { { cell.ch, hl } }, virt_text_pos = 'overlay', virt_text_win_col = col })
+        virt[#virt + 1] = { r, col, cell.ch, hl }
       end
     end
+    require('up.paint').set(h.buf, nil, virt)
   end
 end
 
@@ -596,7 +595,7 @@ local function restack()
   for i = #toasts, 1, -1 do
     local t = toasts[i]
     if api.nvim_win_is_valid(t.win) then
-      api.nvim_win_set_config(t.win, { relative = 'editor', row = row - 2, col = vim.o.columns - t.w - 3 })
+      anim.place(t.win, { relative = 'editor', row = row - 2, col = vim.o.columns - t.w - 3 })
       row = row - 3
     end
   end
@@ -613,7 +612,7 @@ function M.toast(text, opts)
     relative = 'editor', row = vim.o.lines - 6, col = vim.o.columns - w - 3, width = w, height = 1,
     style = 'minimal', border = 'rounded', zindex = 260, focusable = false, noautocmd = true,
   })
-  vim.wo[win].winhighlight = 'NormalFloat:UpToast' .. kind .. ',FloatBorder:UpToast' .. kind
+  anim.winhl(win, 'NormalFloat:UpToast' .. kind .. ',FloatBorder:UpToast' .. kind)
   local t = { win = win, buf = buf, w = w, text = text, kind = kind }
   table.insert(toasts, t)
   while #toasts > 5 do

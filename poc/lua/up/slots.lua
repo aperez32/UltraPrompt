@@ -180,7 +180,7 @@ local function draw(st, frame)
   -- right edge lights and the lever (in the right margin of rows 2..8)
   local knob = 2 + math.floor((st.lever or 0) * 4 + 0.5)
   for row = 2, 8 do
-    local chars = vim.fn.split(lines[row], '\\zs')
+    local chars = require('up.anim').chars(lines[row])
     local ch = ' '
     if row == knob then ch = '◉' elseif row > knob and row < 8 then ch = '║' elseif row == 8 then ch = '╨' end
     chars[W - 2] = ch
@@ -393,8 +393,7 @@ function M.pull(opts)
     local lines, marks = draw(st, frame)
     st.lines = lines
     api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-    api.nvim_buf_clear_namespace(buf, ns, 0, -1)
-    for _, m in ipairs(marks) do pcall(api.nvim_buf_set_extmark, buf, ns, m[1], m[2], { end_col = m[3], hl_group = m[4] }) end
+    require('up.paint').set(buf, marks)
   end)
   return st
 end

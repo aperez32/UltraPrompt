@@ -126,10 +126,9 @@ function M.emit(ev)
   if persist and ev.src ~= 'status' then
     local ok, line = pcall(vim.json.encode, { t = ev.t, sid = ev.sid, src = ev.src, kind = ev.kind, d = ev.d })
     if ok then pending[#pending + 1] = line end
-    if not flush_timer then
-      flush_timer = uv.new_timer()
-      flush_timer:start(1000, 1000, vim.schedule_wrap(flush))
-    end
+    -- one write a second at most, and no timer at all while nothing happens
+    if not flush_timer then flush_timer = uv.new_timer() end
+    if not flush_timer:is_active() then flush_timer:start(1000, 0, vim.schedule_wrap(flush)) end
   end
 end
 

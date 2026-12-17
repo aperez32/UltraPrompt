@@ -13,7 +13,6 @@ local api = vim.api
 local uv = vim.uv
 local M = { width = 34, rows = {} }
 
-local ns = api.nvim_create_namespace('up.sidebar')
 local SPIN = { '⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏' }
 local ICON = { Edit = '✎', MultiEdit = '✎', Write = '✚', NotebookEdit = '✎', Read = '◉', Bash = '$', Grep = '⌕',
   Glob = '⌕', WebFetch = '⇣', WebSearch = '⌕', Task = '◆', Agent = '◆', TodoWrite = '☐' }
@@ -41,7 +40,7 @@ end
 define_hl()
 api.nvim_create_autocmd('ColorScheme', { callback = define_hl })
 
-local function dw(s) return vim.fn.strdisplaywidth(s) end
+local dw = api.nvim_strwidth
 local function fit(s, w)
   if dw(s) <= w then return s .. string.rep(' ', w - dw(s)) end
   return vim.fn.strcharpart(s, 0, math.max(0, w - 1)) .. '…'
@@ -238,12 +237,24 @@ function M.render(list, cur, buf)
     for _, l in ipairs(cl) do lines[#lines + 1] = l end
     for _, h in ipairs(ch) do hls[#hls + 1] = { base + h[1], h[2], h[3], h[4] } end
   end
-  vim.bo[buf].modifiable = true
-  api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-  vim.bo[buf].modifiable = false
-  api.nvim_buf_clear_namespace(buf, ns, 0, -1)
-  for _, h in ipairs(hls) do
-    pcall(api.nvim_buf_set_extmark, buf, ns, h[1] - 1, h[2], { end_col = h[3], hl_group = h[4], priority = h[4]:find('^UpHot') and 300 or h[4]:find('Card[BIWDE]') and 100 or 200 })
+  -- Only touch the buffer when something visible changed: most renders
+  -- (every event, every spinner tick) change nothing or only colors.
+  local text = table.concat(lines, '\n')
+  if text ~= M._text or buf ~= M._buf then
+    vim.bo[buf].modifiable = true
+    api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+    vim.bo[buf].modifiable = false
+    M._text, M._buf = text, buf
+  end
+  local spans, sig = {}, {}
+  for i, h in ipairs(hls) do
+    spans[i] = { h[1] - 1, h[2], h[3], h[4], h[4]:find('^UpHot') and 300 or h[4]:find('Card[BIWDE]') and 100 or 200 }
+    sig[i] = h[1] .. ',' .. h[2] .. ',' .. h[3] .. h[4]
+  end
+  sig = buf .. ':' .. table.concat(sig, ';')
+  if sig ~= M._sig then
+    require('up.paint').set(buf, spans)
+    M._sig = sig
   end
 end
 

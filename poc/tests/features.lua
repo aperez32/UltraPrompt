@@ -16,6 +16,8 @@ local function drawn(buf)
   for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
     for _, chunk in ipairs(m[4].virt_text or {}) do parts[#parts + 1] = chunk[1] end
   end
+  local _, virt = require('up.paint').get(buf)
+  for _, v in ipairs(virt) do parts[#parts + 1] = v[3] end
   return table.concat(parts, '\n')
 end
 
@@ -195,8 +197,8 @@ T.test('DAEMON: face from the dark; eyes and open mouth glow from inside', funct
   })
   T.wait(10000, function()
     local rows = {}
-    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(s.buf, -1, 0, -1, { details = true })) do
-      if (m[4].hl_group or ''):find('UpGlow[345]') then rows[m[2]] = true end
+    for _, h in ipairs((require('up.paint').get(s.buf))) do
+      if h[4]:find('UpGlow[345]') then rows[h[1]] = true end
     end
     local n = vim.tbl_count(rows)
     if n >= 1 then seen.eyes = seen.eyes + 1 end
@@ -858,6 +860,9 @@ T.test('movers: the metric moving fastest is the one that flashes', function()
   local function flashing(buf)
     for _, m in ipairs(api.nvim_buf_get_extmarks(buf, -1, 0, -1, { details = true })) do
       if (m[4].hl_group or ''):find('^UpHot') then return true end
+    end
+    for _, h in ipairs((require('up.paint').get(buf))) do
+      if h[4]:find('^UpHot') then return true end
     end
   end
   T.wait(15000, function() return movers.top(s.id) and flashing(sessions.side_buf) end, 'hot number flashing on the card')

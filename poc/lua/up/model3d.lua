@@ -19,9 +19,49 @@ local function clean(out)
   return lines
 end
 
--- Render one frame asynchronously; cb(lines) on the main loop.
+-- Rendered frames, by every argument that shapes them. Each render is a whole
+-- process (fork, exec, load the model, ncurses setup), so a frame is drawn
+-- once and reused: animations sweep the same angles over and over.
+-- The cache is kept on disk between runs (DAEMON shows up at level ups,
+-- once in a while: without it every appearance renders from scratch).
+M.frames, M.nframes, M.MAX_FRAMES = nil, 0, 1500
+local dirty = false
+local function cache_file() return vim.fn.stdpath('cache') .. '/ultraprompt/frames.json' end
+-- frames go stale when the viewer is rebuilt (deps.sh): tie them to its build
+local function stamp()
+  local st = vim.uv.fs_stat(M.bin())
+  return st and st.mtime.sec or 0
+end
+local function load_frames()
+  if M.frames then return end
+  M.frames, M.nframes = {}, 0
+  local f = io.open(cache_file(), 'r')
+  if not f then return end
+  local ok, d = pcall(vim.json.decode, f:read('*a'))
+  f:close()
+  if ok and type(d) == 'table' and d.v == stamp() and type(d.frames) == 'table' then
+    for k, v in pairs(d.frames) do M.frames[k] = v; M.nframes = M.nframes + 1 end
+  end
+end
+function M.save_frames()
+  if not dirty or not M.frames then return end
+  dirty = false
+  vim.fn.mkdir(vim.fn.fnamemodify(cache_file(), ':h'), 'p')
+  local f = io.open(cache_file() .. '.tmp', 'w')
+  if not f then return end
+  f:write(vim.json.encode({ v = stamp(), frames = M.frames }))
+  f:close()
+  os.rename(cache_file() .. '.tmp', cache_file())
+end
+vim.api.nvim_create_autocmd('VimLeavePre', { callback = function() pcall(M.save_frames) end })
+
+-- Render one frame; cb(lines) on the main loop (right away when cached).
 -- opts: { w, h, az, alt, zoom, chars, light = 'x,y,z' (patched viewer, see deps.sh) }
 function M.snap(obj, opts, cb)
+  local key = table.concat({ obj, opts.az or 0, opts.alt or 0, opts.w, opts.h, opts.zoom or 100, opts.chars or '', opts.light or '' }, '|')
+  load_frames()
+  local hit = M.frames[key]
+  if hit then cb(hit); return true end
   local stdout = uv.new_pipe(false)
   local chunks = {}
   local args = { '--snap', tostring(opts.az or 0), tostring(opts.alt or 0),
@@ -38,6 +78,11 @@ function M.snap(obj, opts, cb)
     if data then chunks[#chunks + 1] = data return end
     stdout:close()
     local lines = clean(table.concat(chunks))
+    if #lines > 0 then
+      if M.nframes >= M.MAX_FRAMES then M.frames, M.nframes = {}, 0 end
+      M.frames[key], M.nframes = lines, M.nframes + 1
+      dirty = true
+    end
     vim.schedule(function() cb(lines) end)
   end)
   return true
@@ -47,7 +92,8 @@ end
 -- pose(t_seconds, frame) -> { az, alt, obj?, row?, col? }. Frames are never
 -- queued: if a render is still running, that tick is skipped.
 -- opts: { obj, w, h, win_h (window height if taller than the render), row, col,
---         zindex, border, title, hl, zoom, light, ms, pose, on_frame }
+--         zindex, border, title, hl, zoom, light, ms, pose, on_frame,
+--         step (degrees: angles snap to it, so frames repeat and are cached) }
 function M.window(opts)
   local buf = api.nvim_create_buf(false, true)
   local win = api.nvim_open_win(buf, false, {
@@ -64,10 +110,15 @@ function M.window(opts)
     local pose = opts.pose((uv.now() - t0) / 1000, frame)
     if pose == false then w.close(); return false end
     if pose.row or pose.col then
-      api.nvim_win_set_config(win, { relative = 'editor', row = pose.row or opts.row or 1, col = pose.col or opts.col or 1 })
+      require('up.anim').place(win, { relative = 'editor', row = pose.row or opts.row or 1, col = pose.col or opts.col or 1 })
+    end
+    local az, alt = pose.az, pose.alt
+    if opts.step then
+      local function q(a) return a and (math.floor(a / opts.step + 0.5) * opts.step) % 360 end
+      az, alt = q(az), q(alt)
     end
     w.busy = true
-    M.snap(pose.obj or opts.obj, { w = opts.w, h = opts.h, az = pose.az, alt = pose.alt, zoom = opts.zoom, light = opts.light }, function(lines)
+    M.snap(pose.obj or opts.obj, { w = opts.w, h = opts.h, az = az, alt = alt, zoom = opts.zoom, light = opts.light }, function(lines)
       w.busy = false
       if not api.nvim_buf_is_valid(buf) then return end
       if opts.on_frame then lines = opts.on_frame(lines, frame) or lines end

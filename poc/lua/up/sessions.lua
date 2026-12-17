@@ -77,6 +77,9 @@ end
 
 events.on('*', function(e)
   if e.src == 'status' and e.kind == 'StatusLine' then return end
+  -- while the ticker runs it draws the next frame anyway (busy agents send
+  -- dozens of events a second; one render per frame is plenty)
+  if ticker then return end
   M.render()
   if animating() then tick() end
 end)

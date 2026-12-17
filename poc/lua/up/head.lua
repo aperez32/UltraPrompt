@@ -295,7 +295,7 @@ function M.speak(text, opts)
   H = math.min(40, vim.o.lines - CAPTION_ROWS - 5)
   s.caption = wrap(text, W - 2)
   s.view = model3d.window({
-    obj = dir .. '/face_t0.obj', w = W, h = H, win_h = H + CAPTION_ROWS, zoom = ZOOM * 100, ms = 70, light = LIGHT,
+    obj = dir .. '/face_t0.obj', w = W, h = H, win_h = H + CAPTION_ROWS, zoom = ZOOM * 100, ms = 70, light = LIGHT, step = 0.5,
     row = math.max(0, math.floor((vim.o.lines - H - CAPTION_ROWS) / 2) - 2), col = math.floor((vim.o.columns - W) / 2) - 1, zindex = 200,
     border = 'rounded', title = ' D·A·E·M·O·N ', hl = 'NormalFloat:UpHeadBg,FloatBorder:UpHeadBorder,FloatTitle:UpHeadTitle',
     pose = function(t)
@@ -310,22 +310,12 @@ function M.speak(text, opts)
       local out, marks = compose(s, lines, pose, vim.uv.now())
       s.frames = s.frames + 1
       s.marks = marks
+      if s.buf then require('up.paint').set(s.buf, marks) end
       return out
     end,
     on_close = function() if state == s then state = nil end end,
   })
   s.buf, s.win = s.view.buf, s.view.win
-  api.nvim_buf_attach(s.buf, false, {
-    on_lines = function()
-      vim.schedule(function()
-        if not api.nvim_buf_is_valid(s.buf) or not s.marks then return end
-        api.nvim_buf_clear_namespace(s.buf, ns, 0, -1)
-        for _, mk in ipairs(s.marks) do
-          pcall(api.nvim_buf_set_extmark, s.buf, ns, mk[1], mk[2], { end_col = mk[3], hl_group = mk[4] })
-        end
-      end)
-    end,
-  })
 
   sound.say(text, {
     out = opts.out,
