@@ -11,7 +11,7 @@ poc/ultraprompt --demo    # demo 1, the workday: fake agents, no tokens, its own
 poc/ultraprompt --demo2   # demo 2, chaos mode
 ```
 
-Commands: `:UpClaude [dir]` (new Claude session), `:UpResume [id|last]` (continue an existing one here), `:UpContinue` (all of last time's), `:UpClose[!]`, `:UpStats` (telemetry dashboard),
+Commands: `:UpClaude [dir]` (new Claude session), `:UpNew <agent> [dir]` (new session with any agent), `:UpResume [id|last]` (continue an existing one here), `:UpContinue` (all of last time's), `:UpClose[!]`, `:UpStats` (telemetry dashboard),
 `:UpDemo [1|2]` (the demos, see below), `:UpFake [name]` (a free fake agent session),
 `:UpHead [text]` (DAEMON speaks), `:UpRoll` (wingman), `:UpBanner [text]` (a random style), `:UpFlash`,
 `:UpDonut`, `:UpSound [name]`.
@@ -35,6 +35,17 @@ with our hooks, telemetry and a sidebar card like any session. `:UpResume <id>`
 or `:UpResume last` skip the picker. A session keeps its id, so its history
 and its card line up. Close it wherever else it's open first: two processes
 on one transcript would interleave (ULTRAPROMPT refuses when it can tell).
+
+## Agents
+
+Each coding-agent CLI is an adapter in `lua/up/agents/` (the interface is
+documented in `agents/init.lua`). An adapter says how to start the CLI, how
+to point its hooks and OpenTelemetry at our server for that session only,
+and, if it keeps sessions, how to list and resume them. Hooks from other CLIs
+arrive at `/hook/<agent>` through a small `curl` shim (`telemetry.hook_shim`)
+and are translated into Claude Code's hook vocabulary, which most CLIs copy.
+That way the stats, cards and game layer work the same for every agent.
+Adapters so far: Claude Code. Next: Copilot CLI, Codex, Cursor, Antigravity.
 
 ## Telemetry
 

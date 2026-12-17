@@ -1,18 +1,14 @@
--- Sessions: each one is the real interactive `claude` in a terminal buffer,
--- shown in the main window, with live cards in the left sidebar.
+-- Sessions: each one is a real interactive agent CLI (Claude Code, ...: see
+-- up.agents) in a terminal buffer, shown in the main window, with live cards
+-- in the left sidebar.
 
 local telemetry = require('up.telemetry')
+local agents = require('up.agents')
 local events = require('up.events')
 local stats = require('up.stats')
 local sidebar = require('up.sidebar')
 local api = vim.api
 local M = { list = {}, cur = 0, by_id = {} }
-
-M.INHERITED = {
-  'CLAUDECODE', 'CLAUDE_PID', 'CLAUDE_EFFORT', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_EXECPATH',
-  'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_SESSION_ATTENDED',
-  'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN', 'CLAUDE_CODE_CHILD_NOTES_DIR',
-}
 
 local function uuid()
   local b = {}
@@ -86,36 +82,28 @@ end)
 
 -- ---- sessions ---------------------------------------------------------------
 
--- opts: { cwd, name, args (extra claude args), resume (an existing session
--- id: `claude --resume`, it keeps its id), cmd (override the whole command,
--- e.g. a fake program in tests), env }
+-- opts: { agent (an up.agents name; default Claude Code), cwd, name,
+-- args (extra CLI args), bin (another executable for the agent, in tests),
+-- resume (an existing session id, it keeps its id), cmd (a plain program
+-- instead of an agent, e.g. a fake one in tests and demos), env }
 function M.new(opts)
   opts = opts or {}
   local id = opts.resume or uuid()
   local cwd = opts.cwd or vim.fn.getcwd()
-  local cmd = opts.cmd
-  if not cmd then
-    local bin = opts.bin or 'claude'
-    cmd = { bin, opts.resume and '--resume' or '--session-id', id, '--settings', telemetry.settings(telemetry._version or nil) }
-    vim.list_extend(cmd, opts.args or {})
-    -- If ULTRAPROMPT itself was started from inside a Claude Code session,
-    -- don't let that session's markers leak into ours (they turn off
-    -- transcript saving and hand out its messaging socket).
-    local unset = {}
-    for _, k in ipairs(M.INHERITED) do
-      if vim.env[k] then vim.list_extend(unset, { '-u', k }) end
-    end
-    if #unset > 0 then cmd = vim.list_extend(vim.list_extend({ 'env' }, unset), cmd) end
+  local agent = not opts.cmd and agents.get(opts.agent) or nil
+  if not opts.cmd and not agent then
+    vim.notify('ultraprompt: no agent called ' .. tostring(opts.agent), vim.log.levels.ERROR)
+    return nil
   end
-  local env = vim.tbl_extend('force', telemetry.env(), { UP_SESSION = id }, opts.env or {})
-  local ide = M.ide_env and M.ide_env() or nil
-  if ide then env = vim.tbl_extend('keep', env, ide) end
+  local info = { id = id, cwd = cwd, resume = opts.resume ~= nil }
+  local cmd = opts.cmd or agent.command(info, opts)
+  local env = vim.tbl_extend('force', telemetry.env(), agent and agent.env and agent.env(info) or {}, { UP_SESSION = id }, opts.env or {})
 
   local buf = api.nvim_create_buf(true, false)
   local win = M.main_win()
   api.nvim_win_set_buf(win, buf)
   local s = { id = id, buf = buf, cwd = cwd, name = opts.name or vim.fn.fnamemodify(cwd, ':t'), resumed = opts.resume ~= nil,
-    claude = opts.cmd == nil, t0 = vim.uv.now() }
+    agent = agent and agent.name or nil, t0 = vim.uv.now() }
   api.nvim_win_call(win, function()
     s.job = vim.fn.jobstart(cmd, {
       term = true, cwd = cwd, env = env,
@@ -210,7 +198,8 @@ function M.close(s, opts)
   end
   M.render()
   events.emit({ src = 'up', kind = 'up.session_list', d = { closed = s.name, age = vim.uv.now() - s.t0 } })
-  require('up.banner').toast('closed ' .. s.name .. (s.claude and ' · :UpResume brings it back' or ''), { kind = 'info', ms = 2500 })
+  local a = agents.of(s)
+  require('up.banner').toast('closed ' .. s.name .. (a and a.store and ' · :UpResume brings it back' or ''), { kind = 'info', ms = 2500 })
   return true
 end
 

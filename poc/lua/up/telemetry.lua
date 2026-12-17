@@ -1,65 +1,48 @@
--- Telemetry sources for Claude Code sessions, all into the event bus.
+-- Telemetry: one local server (up.server) that every agent session reports
+-- to, turned into events on the bus. Nothing leaves the machine.
 --
---   hooks   HTTP hooks (`--settings`) POST every event to our local server.
---           Answered with an empty 200 = no decision, so they never change
---           Claude's behavior. Left out on purpose: WorktreeCreate/Remove (a
---           hook *replaces* git worktree handling), MessageDisplay (Claude
---           waits on it before showing text), Elicitation*, ConfigChange,
---           UserPromptExpansion, PreSkillShellCommand, PreModelSwitch.
---   otel    Claude Code's OpenTelemetry (env for our sessions only) exports
---           metrics and events as OTLP/HTTP JSON to the same server.
---   status  the status-line command posts its JSON (context window, cost,
---           rate limits) and shows whatever we answer.
+--   /hook          Claude Code-shaped hook payloads (session_id inside):
+--                  Claude Code itself and the fake agent
+--   /hook/<agent>  hooks from other CLIs, turned into the same shape by that
+--                  agent's normalize(); the session is the x-up-session header
+--   /status        status-line requests (context window, cost, rate limits)
+--   /v1/logs, /v1/metrics   OpenTelemetry (OTLP/HTTP JSON)
+--
+-- What each CLI sends, and how it gets told to, is in its adapter
+-- (lua/up/agents/).
 
 local server = require('up.server')
 local otlp = require('up.otlp')
 local events = require('up.events')
 local M = {}
 
-M.EVENTS = {
-  'SessionStart', 'Setup', 'InstructionsLoaded', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest',
-  'PostToolUse', 'PostToolUseFailure', 'PostToolBatch', 'PermissionDenied', 'Notification',
-  'SubagentStart', 'SubagentStop', 'TaskCreated', 'TaskCompleted', 'Stop', 'StopFailure',
-  'TeammateIdle', 'CwdChanged', 'FileChanged', 'DirectoryAdded', 'PreCompact', 'PostCompact',
-  'PostModelSwitch', 'SessionEnd',
-}
--- events that need a newer Claude Code than some installs have
-M.SINCE = { Interrupt = '2.1.335' }
-local TOOL_EVENTS = { PreToolUse = true, PostToolUse = true, PostToolUseFailure = true, PermissionRequest = true, PermissionDenied = true }
--- Events that only accept command hooks: post with curl in the background
--- (async, output discarded, so nothing reaches Claude's context).
-local COMMAND_ONLY = { SessionStart = true, Setup = true }
-
 -- JSON with `null` as nil (vim.NIL is truthy and not a number)
 local function decode(body) return vim.json.decode(body, { luanil = { object = true, array = true } }) end
 
--- StatusLine handler (msg) -> text shown in Claude's status line
+-- StatusLine handler (msg) -> text shown in the agent's status line
 M.status_text = function() return '' end
 
-local function vcmp(a, b)
-  local x, y = vim.split(a, '.', { plain = true }), vim.split(b, '.', { plain = true })
-  for i = 1, 3 do
-    local p, q = tonumber(x[i]) or 0, tonumber(y[i]) or 0
-    if p ~= q then return p < q and -1 or 1 end
-  end
-  return 0
+-- Hooks from another CLI: its adapter turns the payload into bus events
+-- (Claude Code's vocabulary). Our session id comes in the x-up-session header
+-- (the hook shim sends $UP_SESSION), unless normalize() set one.
+local function agent_hook(a)
+  return {
+    handler = function(body, req)
+      local sid = req and req.headers and req.headers['x-up-session']
+      for _, e in ipairs(a.normalize(decode(body), req) or {}) do
+        e.sid = e.sid or sid
+        e.src = e.src or 'hook'
+        e.agent = a.name
+        if e.raw and not e.d then e.d = events.slim_hook(e.raw) end
+        events.emit(e)
+      end
+    end,
+  }
 end
 
--- Installed Claude Code version (probed once, with a timeout).
-function M.claude_version(bin)
-  if M._version == nil then
-    local ok, res = pcall(function() return vim.system({ bin or 'claude', '--version' }, { text = true }):wait(5000) end)
-    M._version = ok and res and res.stdout and res.stdout:match('(%d+%.%d+%.%d+)') or false
-  end
-  return M._version or nil
-end
-
-function M.event_list(version)
-  local list = vim.list_extend({}, M.EVENTS)
-  for ev, since in pairs(M.SINCE) do
-    if version and vcmp(version, since) >= 0 then list[#list + 1] = ev end
-  end
-  return list
+-- Listen for an agent's hooks at /hook/<name> (agents with a normalize()).
+function M.add_agent(a)
+  if M.started and a.normalize then server.route('/hook/' .. a.name, agent_hook(a)) end
 end
 
 function M.start()
@@ -98,27 +81,8 @@ function M.start()
   })
   server.route('/v1/traces', { ack = '{}', handler = function() end })
   M.started = true
+  for _, a in ipairs(require('up.agents').all()) do M.add_agent(a) end
   return server.port
-end
-
--- JSON for `claude --settings`.
-function M.settings(version)
-  M.start()
-  local hooks = {}
-  local post = string.format(
-    [[curl -s --max-time 3 -H "x-up-token: $UP_TOKEN" --data-binary @- %s >/dev/null 2>&1 || true]], server.url('/hook'))
-  for _, ev in ipairs(M.event_list(version)) do
-    local hook = COMMAND_ONLY[ev] and { type = 'command', command = post, async = true, timeout = 5 } or {
-      type = 'http', url = server.url('/hook'), timeout = 3,
-      headers = { ['x-up-token'] = '$UP_TOKEN' }, allowedEnvVars = { 'UP_TOKEN' },
-    }
-    local entry = { hooks = { hook } }
-    if TOOL_EVENTS[ev] then entry.matcher = '*' end
-    hooks[ev] = { entry }
-  end
-  local status = string.format(
-    [[curl -s --max-time 2 -H "x-up-token: $UP_TOKEN" --data-binary @- %s 2>/dev/null || true]], server.url('/status'))
-  return vim.json.encode({ hooks = hooks, statusLine = { type = 'command', command = status, padding = 0 } })
 end
 
 -- Environment for a session we launch: the token, plus OpenTelemetry pointed
@@ -127,7 +91,6 @@ function M.env()
   M.start()
   return {
     UP_TOKEN = server.token,
-    CLAUDE_CODE_ENABLE_TELEMETRY = '1',
     OTEL_METRICS_EXPORTER = 'otlp',
     OTEL_LOGS_EXPORTER = 'otlp',
     OTEL_EXPORTER_OTLP_PROTOCOL = 'http/json',
@@ -136,6 +99,15 @@ function M.env()
     OTEL_METRIC_EXPORT_INTERVAL = '2000',
     OTEL_LOGS_EXPORT_INTERVAL = '1000',
   }
+end
+
+-- A shell command for CLIs whose hooks can only run commands: POSTs the hook
+-- JSON on stdin to /hook/<agent>, tagged with our session id. Never blocks
+-- the agent for long and never fails it.
+function M.hook_shim(agent)
+  return string.format(
+    [[curl -s --max-time 3 -H "x-up-token: $UP_TOKEN" -H "x-up-session: $UP_SESSION" --data-binary @- %s >/dev/null 2>&1 || true]],
+    server.url('/hook/' .. agent))
 end
 
 -- Lines added/removed from a PostToolUse payload (Edit/Write/MultiEdit).

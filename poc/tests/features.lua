@@ -538,7 +538,7 @@ T.test('app: Alt-q asks first while agents work; Alt-r saves Claude sessions and
   fresh()
   -- a "claude" session (fake binary) and a fake agent (not restored)
   local c = sessions.new({ name = 'real', bin = 'sh', args = {} })
-  c.claude = true
+  T.eq(c.agent, 'claude', 'a Claude Code session (fake binary)')
   local f = require('up.demo').fake({ name = 'fake' })
   stats.set_state(stats.session(c.id), 'busy')
   local toasts = {}
@@ -650,14 +650,66 @@ T.test('telemetry: hooks arrive over HTTP; wrong token is rejected', function()
   T.sleep(200)
   assert(got == nil, 'event from a bad token got through')
   events.off('UserPromptSubmit', fn)
-  -- settings: http hooks for every event, curl status line, and OTel env
-  local st = vim.json.decode(telemetry.settings('2.1.332'))
-  T.eq(vim.tbl_count(st.hooks), #telemetry.EVENTS, 'hook events')
+  -- Claude Code's settings: http hooks for every event, curl status line, and OTel env
+  local claude = require('up.agents.claude')
+  local st = vim.json.decode(claude.settings('2.1.332'))
+  T.eq(vim.tbl_count(st.hooks), #claude.EVENTS, 'hook events')
   assert(st.hooks.Interrupt == nil, 'Interrupt must be gated on 2.1.335')
-  assert(vim.json.decode(telemetry.settings('2.1.340')).hooks.Interrupt, 'Interrupt on new versions')
+  assert(vim.json.decode(claude.settings('2.1.340')).hooks.Interrupt, 'Interrupt on new versions')
   T.eq(st.hooks.PostToolUse[1].hooks[1].type, 'http', 'hook type')
   local env = telemetry.env()
   T.eq(env.OTEL_EXPORTER_OTLP_PROTOCOL, 'http/json', 'otel protocol')
+  T.eq(claude.env().CLAUDE_CODE_ENABLE_TELEMETRY, '1', 'Claude Code telemetry on for our sessions')
+  local cmd = table.concat(claude.command({ id = 'abc', resume = false }, {}), ' ')
+  assert(cmd:find('--session-id abc', 1, true) and cmd:find('--settings', 1, true), cmd)
+  cmd = table.concat(claude.command({ id = 'abc', resume = true }, { args = { '--model', 'haiku' } }), ' ')
+  assert(cmd:find('--resume abc', 1, true) and cmd:find('--model haiku', 1, true), cmd)
+end)
+
+T.test('agents: another CLI plugs in through an adapter (command, env, hook shim, normalize)', function()
+  local agents, sessions, stats = require('up.agents'), require('up.sessions'), require('up.stats')
+  stats.setup()
+  fresh()
+  T.eq(agents.get().name, 'claude', 'Claude Code is the default')
+  assert(agents.get('nope') == nil, 'unknown agent')
+  -- a pretend CLI with its own hook vocabulary; its "hooks" run the shared
+  -- shim, the way a CLI with command-only hooks would
+  local telemetry = require('up.telemetry')
+  local seen = {}
+  agents.register({
+    name = 'mock', label = 'Mock CLI', bin = 'sh',
+    command = function(s)
+      local shim = telemetry.hook_shim('mock')
+      local a = vim.json.encode({ event = 'turn.begin', text = 'hi there' })
+      local b = vim.json.encode({ event = 'tool.before', tool = 'shell', cmd = 'npm test', call = 'c1' })
+      return { 'sh', '-c', 'printf %s "$1" | ' .. shim .. '; printf %s "$2" | ' .. shim .. '; echo HOOKED; exec cat', 'mock', a, b }
+    end,
+    env = function() return { MOCK_CLI = '1' } end,
+    normalize = function(p)
+      seen[#seen + 1] = p.event
+      if p.event == 'turn.begin' then return { { kind = 'UserPromptSubmit', raw = { prompt = p.text } } } end
+      if p.event == 'tool.before' then
+        return { { kind = 'PreToolUse', raw = { tool_name = p.tool == 'shell' and 'Bash' or p.tool, tool_input = { command = p.cmd }, tool_use_id = p.call } } }
+      end
+      return {}
+    end,
+  })
+  local s = sessions.new({ agent = 'mock', name = 'mocky' })
+  T.eq(s.agent, 'mock', 'session knows its agent')
+  T.wait(5000, function() return #seen == 2 end, 'both hooks arrived via the shim')
+  local rec = stats.sessions[s.id]
+  T.eq(rec.b.prompts, 1, 'normalized prompt counted on our session id')
+  T.eq(rec.state, 'busy', 'busy after its pre-tool hook')
+  T.eq(rec.tool and rec.tool.name, 'Bash', 'tool name mapped')
+  T.eq(require('up.resume').find(s.id, 'mock'), nil, 'no store: nothing to resume')
+  T.eq(#require('up.app').snapshot(), 0, 'not saved for a restart without a store')
+  -- unknown agent: nothing starts
+  local n = #sessions.list
+  T.eq(sessions.new({ agent = 'nope' }), nil, 'unknown agent refused')
+  T.eq(#sessions.list, n, 'no session added')
+  fresh()
+  agents.by_name.mock = nil
+  agents.order = vim.tbl_filter(function(x) return x ~= 'mock' end, agents.order)
 end)
 
 T.test('telemetry: OTLP logs and metrics are decoded (cumulative -> deltas)', function()

@@ -1,14 +1,14 @@
 -- Quitting and restarting ULTRAPROMPT, and closing a session.
 --
 --   Alt-x  close the current session: end its process and remove its card
---          (asks first if it's mid-turn or waiting on you). A Claude
---          session's transcript stays, so :UpResume can bring it back.
+--          (asks first if it's mid-turn or waiting on you). The agent's
+--          saved session stays, so :UpResume can bring it back.
 --   Alt-q  quit. If an agent is mid-turn or waiting on you, it asks first
 --          (Alt-q again within 3s).
---   Alt-r  restart in place: the open Claude sessions are saved, ULTRAPROMPT
+--   Alt-r  restart in place: the open agent sessions are saved, ULTRAPROMPT
 --          exits with RESTART_CODE, the poc/ultraprompt launcher starts it
---          again, and the new instance resumes each session (claude --resume
---          keeps the conversation). For picking up code changes.
+--          again, and the new instance resumes each session (e.g. claude
+--          --resume keeps the conversation). For picking up code changes.
 
 local api = vim.api
 local uv = vim.uv
@@ -58,14 +58,15 @@ function M.quit(opts)
   return true
 end
 
--- The Claude sessions to bring back after a restart (fake agents and other
--- programs are left out).
+-- The agent sessions to bring back after a restart: those whose agent keeps
+-- sessions we can resume (fake agents and other programs are left out).
 function M.snapshot()
-  local sessions = require('up.sessions')
+  local sessions, agents = require('up.sessions'), require('up.agents')
   local out = {}
   for i, s in ipairs(sessions.list) do
-    if s.claude and not s.exited and require('up.resume').find(s.id) then
-      out[#out + 1] = { id = s.id, cwd = s.cwd, name = s.name, current = i == sessions.cur }
+    local a = agents.of(s)
+    if a and a.store and not s.exited and require('up.resume').find(s.id, a.name) then
+      out[#out + 1] = { id = s.id, agent = a.name, cwd = s.cwd, name = s.name, current = i == sessions.cur }
     end
   end
   return out
@@ -81,9 +82,10 @@ function M.restart(opts)
   return true
 end
 
--- Resume a list of saved sessions ({ id, cwd, name, current }), one after
--- another. The previous instance's claude processes may still be shutting
--- down, so each gets up to ~6s to let go of its transcript.
+-- Resume a list of saved sessions ({ id, agent, cwd, name, current }), one
+-- after another. The previous instance's agent processes may still be
+-- shutting down, so each gets up to ~6s to let go of its session. Lists saved
+-- before there was more than one agent have no `agent`: Claude Code.
 -- what: 'restarted' | 'continued' (for the toast)
 function M.resume_all(list, what)
   local resume, sessions = require('up.resume'), require('up.sessions')
@@ -105,11 +107,12 @@ function M.resume_all(list, what)
       return
     end
     if sessions.by_id[x.id] then already = already + 1; return open(i + 1, 0) end -- already open here
-    if not resume.find(x.id) then empty = empty + 1; return open(i + 1, 0) end -- never got a prompt: nothing to resume
-    if resume.in_use(x.id) and tries < 12 then
+    local agent = x.agent or require('up.agents').DEFAULT
+    if not resume.find(x.id, agent) then empty = empty + 1; return open(i + 1, 0) end -- never got a prompt: nothing to resume
+    if resume.in_use(x.id, agent) and tries < 12 then
       return vim.defer_fn(function() open(i, tries + 1) end, 500)
     end
-    local s = resume.open({ id = x.id, cwd = x.cwd, title = x.name })
+    local s = resume.open({ id = x.id, agent = agent, cwd = x.cwd, title = x.name })
     if s then
       n = n + 1
       if x.current then cur = s end
@@ -133,11 +136,11 @@ function M.restore()
   return M.resume_all(d.sessions or {}, 'restarted')
 end
 
--- ---- the workspace: the set of Claude sessions you had up --------------------------------------
+-- ---- the workspace: the set of agent sessions you had up --------------------------------------
 
 function M.workspace_file() return vim.fn.stdpath('state') .. '/workspace.json' end
 
--- Remember the open Claude sessions. Called whenever the set changes and on
+-- Remember the open agent sessions. Called whenever the set changes and on
 -- quit; quitting with none open keeps the last set (opts.keep_if_empty).
 function M.save_workspace(opts)
   opts = opts or {}
