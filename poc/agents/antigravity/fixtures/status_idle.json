@@ -1,0 +1,38 @@
+{
+  "cwd": "/workspace/project",
+  "session_id": "6b1f0f9e-1111-4c2d-9e0a-5f3c2a7b8d01",
+  "conversation_id": "6b1f0f9e-1111-4c2d-9e0a-5f3c2a7b8d01",
+  "conversation_title": "Fix the cache",
+  "transcript_path": "/home/user/.gemini/antigravity-cli/brain/6b1f0f9e-1111-4c2d-9e0a-5f3c2a7b8d01/.system_generated/logs/transcript.jsonl",
+  "model": {
+    "id": "Gemini 3.6 Flash (Medium)",
+    "display_name": "Gemini 3.6 Flash (Medium)",
+    "effort": "medium"
+  },
+  "workspace": {
+    "current_dir": "/workspace/project",
+    "project_dir": "/workspace/project"
+  },
+  "version": "1.5.32",
+  "context_window": {
+    "total_input_tokens": 88244,
+    "total_output_tokens": 61074,
+    "context_window_size": 1048576,
+    "used_percentage": 14.24,
+    "remaining_percentage": 85.76,
+    "current_usage": {
+      "input_tokens": 63382,
+      "output_tokens": 346,
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 20857
+    }
+  },
+  "exceeds_200k_tokens": false,
+  "product": "antigravity",
+  "agent_state": "idle",
+  "sandbox": {
+    "enabled": false
+  },
+  "terminal_width": 160,
+  "email": "someone@example.com"
+}

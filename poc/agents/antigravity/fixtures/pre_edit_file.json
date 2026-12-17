@@ -1,0 +1,23 @@
+{
+  "cwd": "/workspace/project",
+  "conversationId": "ec33ebf9-0cba-4100-8142-c61503f6c587",
+  "rootConversationId": "ec33ebf9-0cba-4100-8142-c61503f6c587",
+  "workspacePaths": [
+    "/workspace/project"
+  ],
+  "transcriptPath": "~/.gemini/antigravity-cli/brain/ec33ebf9-0cba-4100-8142-c61503f6c587/.system_generated/logs/transcript.jsonl",
+  "artifactDirectoryPath": "~/.gemini/antigravity-cli/brain/ec33ebf9-0cba-4100-8142-c61503f6c587",
+  "modelName": "gemini-3.6-flash-medium",
+  "lastUserInput": "Run the tests and fix the cache",
+  "hookEventName": "PreToolUse",
+  "toolCall": {
+    "id": "toolu_02",
+    "name": "edit_file",
+    "args": {
+      "Path": "/workspace/project/src/cache.js",
+      "Target": "const ttl = 0;",
+      "Replacement": "const ttl = 60;\nconst max = 100;"
+    }
+  },
+  "stepIdx": 5
+}

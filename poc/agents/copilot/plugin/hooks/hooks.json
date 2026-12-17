@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "hooks": {
+    "SessionStart": [{ "type": "command", "timeoutSec": 5, "bash": "curl -s --max-time 3 -H \"x-up-token: $UP_TOKEN\" -H \"x-up-session: $UP_SESSION\" -H \"x-up-event: SessionStart\" --data-binary @- \"$UP_URL/hook/copilot\" >/dev/null 2>&1 || true" }],
+    "UserPromptSubmit": [{ "type": "command", "timeoutSec": 5, "bash": "curl -s --max-time 3 -H \"x-up-token: $UP_TOKEN\" -H \"x-up-session: $UP_SESSION\" -H \"x-up-event: UserPromptSubmit\" --data-binary @- \"$UP_URL/hook/copilot\" >/dev/null 2>&1 || true" }],
+    "PreToolUse": [{ "type": "command", "timeoutSec": 5, "bash": "curl -s --max-time 3 -H \"x-up-token: $UP_TOKEN\" -H \"x-up-session: $UP_SESSION\" -H \"x-up-event: PreToolUse\" --data-binary @- \"$UP_URL/hook/copilot\" >/dev/null 2>&1 || true" }],
+    "PostToolUse": [{ "type": "command", "timeoutSec": 5, "bash": "curl -s --max-time 3 -H \"x-up-token: $UP_TOKEN\" -H \"x-up-session: $UP_SESSION\" -H \"x-up-event: PostToolUse\" --data-binary @- \"$UP_URL/hook/copilot\" >/dev/null 2>&1 || true" }],
+    "PostToolUseFailure": [{ "type": "command", "timeoutSec": 5, "bash": "curl -s --max-time 3 -H \"x-up-token: $UP_TOKEN\" -H \"x-up-session: $UP_SESSION\" -H \"x-up-event: PostToolUseFailure\" --data-binary @- \"$UP_URL/hook/copilot\" >/dev/null 2>&1 || true" }],
+    "Notification": [{ "type": "command", "timeoutSec": 5, "bash": "curl -s --max-time 3 -H \"x-up-token: $UP_TOKEN\" -H \"x-up-session: $UP_SESSION\" -H \"x-up-event: Notification\" --data-binary @- \"$UP_URL/hook/copilot\" >/dev/null 2>&1 || true" }],
+    "Stop": [{ "type": "command", "timeoutSec": 5, "bash": "curl -s --max-time 3 -H \"x-up-token: $UP_TOKEN\" -H \"x-up-session: $UP_SESSION\" -H \"x-up-event: Stop\" --data-binary @- \"$UP_URL/hook/copilot\" >/dev/null 2>&1 || true" }],
+    "ErrorOccurred": [{ "type": "command", "timeoutSec": 5, "bash": "curl -s --max-time 3 -H \"x-up-token: $UP_TOKEN\" -H \"x-up-session: $UP_SESSION\" -H \"x-up-event: ErrorOccurred\" --data-binary @- \"$UP_URL/hook/copilot\" >/dev/null 2>&1 || true" }],
+    "SubagentStart": [{ "type": "command", "timeoutSec": 5, "bash": "curl -s --max-time 3 -H \"x-up-token: $UP_TOKEN\" -H \"x-up-session: $UP_SESSION\" -H \"x-up-event: SubagentStart\" --data-binary @- \"$UP_URL/hook/copilot\" >/dev/null 2>&1 || true" }],
+    "SubagentStop": [{ "type": "command", "timeoutSec": 5, "bash": "curl -s --max-time 3 -H \"x-up-token: $UP_TOKEN\" -H \"x-up-session: $UP_SESSION\" -H \"x-up-event: SubagentStop\" --data-binary @- \"$UP_URL/hook/copilot\" >/dev/null 2>&1 || true" }],
+    "PreCompact": [{ "type": "command", "timeoutSec": 5, "bash": "curl -s --max-time 3 -H \"x-up-token: $UP_TOKEN\" -H \"x-up-session: $UP_SESSION\" -H \"x-up-event: PreCompact\" --data-binary @- \"$UP_URL/hook/copilot\" >/dev/null 2>&1 || true" }],
+    "SessionEnd": [{ "type": "command", "timeoutSec": 5, "bash": "curl -s --max-time 3 -H \"x-up-token: $UP_TOKEN\" -H \"x-up-session: $UP_SESSION\" -H \"x-up-event: SessionEnd\" --data-binary @- \"$UP_URL/hook/copilot\" >/dev/null 2>&1 || true" }]
+  }
+}

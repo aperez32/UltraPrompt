@@ -616,7 +616,7 @@ T.test('resume: the picker reads transcripts (head for cwd and prompt, tail for 
     { type = 'ai-title', aiTitle = 'Old title' }, { type = 'ai-title', aiTitle = 'Build the thing' },
   }, 3600)
   write(id2, { { type = 'user', cwd = cwd, message = { role = 'user', content = 'second one' } } }, 10)
-  local list = R.list()
+  local list = R.list({ agent = 'claude' }) -- other agents' real stores stay out of it
   vim.env.CLAUDE_CONFIG_DIR = old_env
   T.eq(#list, 2, 'both sessions')
   T.eq(list[1].id, id2, 'newest first')

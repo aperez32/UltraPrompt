@@ -1,0 +1,6 @@
+{
+  "name": "ultraprompt",
+  "description": "ULTRAPROMPT telemetry: posts hook events to the local ULTRAPROMPT server ($UP_URL). Loaded only for sessions ULTRAPROMPT starts, with --plugin-dir.",
+  "version": "0.1.0",
+  "author": { "name": "ULTRAPROMPT" }
+}

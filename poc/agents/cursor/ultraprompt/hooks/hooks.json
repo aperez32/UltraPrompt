@@ -1,0 +1,71 @@
+{
+  "hooks": {
+    "afterFileEdit": [
+      {
+        "command": "{ curl -s --max-time 3 -H \"x-up-token: $UP_TOKEN\" -H \"x-up-session: $UP_SESSION\" -H \"x-up-event: afterFileEdit\" --data-binary @- \"$UP_URL/hook/cursor\" >/dev/null 2>&1 || true; }",
+        "timeout": 5
+      }
+    ],
+    "beforeSubmitPrompt": [
+      {
+        "command": "{ curl -s --max-time 3 -H \"x-up-token: $UP_TOKEN\" -H \"x-up-session: $UP_SESSION\" -H \"x-up-event: beforeSubmitPrompt\" --data-binary @- \"$UP_URL/hook/cursor\" >/dev/null 2>&1 || true; }",
+        "timeout": 5
+      }
+    ],
+    "postToolUse": [
+      {
+        "command": "{ curl -s --max-time 3 -H \"x-up-token: $UP_TOKEN\" -H \"x-up-session: $UP_SESSION\" -H \"x-up-event: postToolUse\" --data-binary @- \"$UP_URL/hook/cursor\" >/dev/null 2>&1 || true; }",
+        "timeout": 5
+      }
+    ],
+    "postToolUseFailure": [
+      {
+        "command": "{ curl -s --max-time 3 -H \"x-up-token: $UP_TOKEN\" -H \"x-up-session: $UP_SESSION\" -H \"x-up-event: postToolUseFailure\" --data-binary @- \"$UP_URL/hook/cursor\" >/dev/null 2>&1 || true; }",
+        "timeout": 5
+      }
+    ],
+    "preCompact": [
+      {
+        "command": "{ curl -s --max-time 3 -H \"x-up-token: $UP_TOKEN\" -H \"x-up-session: $UP_SESSION\" -H \"x-up-event: preCompact\" --data-binary @- \"$UP_URL/hook/cursor\" >/dev/null 2>&1 || true; }",
+        "timeout": 5
+      }
+    ],
+    "preToolUse": [
+      {
+        "command": "{ curl -s --max-time 3 -H \"x-up-token: $UP_TOKEN\" -H \"x-up-session: $UP_SESSION\" -H \"x-up-event: preToolUse\" --data-binary @- \"$UP_URL/hook/cursor\" >/dev/null 2>&1 || true; }",
+        "timeout": 5
+      }
+    ],
+    "sessionEnd": [
+      {
+        "command": "{ curl -s --max-time 3 -H \"x-up-token: $UP_TOKEN\" -H \"x-up-session: $UP_SESSION\" -H \"x-up-event: sessionEnd\" --data-binary @- \"$UP_URL/hook/cursor\" >/dev/null 2>&1 || true; }",
+        "timeout": 5
+      }
+    ],
+    "sessionStart": [
+      {
+        "command": "{ curl -s --max-time 3 -H \"x-up-token: $UP_TOKEN\" -H \"x-up-session: $UP_SESSION\" -H \"x-up-event: sessionStart\" --data-binary @- \"$UP_URL/hook/cursor\" >/dev/null 2>&1 || true; }",
+        "timeout": 5
+      }
+    ],
+    "stop": [
+      {
+        "command": "{ curl -s --max-time 3 -H \"x-up-token: $UP_TOKEN\" -H \"x-up-session: $UP_SESSION\" -H \"x-up-event: stop\" --data-binary @- \"$UP_URL/hook/cursor\" >/dev/null 2>&1 || true; }",
+        "timeout": 5
+      }
+    ],
+    "subagentStart": [
+      {
+        "command": "{ curl -s --max-time 3 -H \"x-up-token: $UP_TOKEN\" -H \"x-up-session: $UP_SESSION\" -H \"x-up-event: subagentStart\" --data-binary @- \"$UP_URL/hook/cursor\" >/dev/null 2>&1 || true; }",
+        "timeout": 5
+      }
+    ],
+    "subagentStop": [
+      {
+        "command": "{ curl -s --max-time 3 -H \"x-up-token: $UP_TOKEN\" -H \"x-up-session: $UP_SESSION\" -H \"x-up-event: subagentStop\" --data-binary @- \"$UP_URL/hook/cursor\" >/dev/null 2>&1 || true; }",
+        "timeout": 5
+      }
+    ]
+  },
+  "version": 1
+}
