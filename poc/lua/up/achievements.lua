@@ -37,8 +37,9 @@ M.LIST = {
   { id = 'escfeel', name = 'The Esc Key Has Feelings', desc = 'Mash Esc', rarity = 'common', rule = 'esc_spam' },
   { id = 'warrior', name = 'Keyboard Warrior', desc = 'Type a prompt at 120 WPM', rarity = 'epic', rule = 'keyboard_warrior' },
   -- switching around
-  { id = 'surfer', name = 'Channel Surfer', desc = 'Switch sessions 5 times in 10 seconds', rarity = 'common', rule = 'channel_surfing' },
-  { id = 'indecisive', name = 'Indecisive', desc = 'Switch sessions 20 times in 10 seconds', rarity = 'epic', rule = 'cant_decide', secret = true },
+  { id = 'surfer', name = 'Channel Surfer', desc = 'Switch sessions 5 times in one burst', rarity = 'common', rule = 'channel_surfing' },
+  { id = 'indecisive', name = 'Indecisive', desc = 'Switch sessions 20 times in one burst', rarity = 'epic', rule = 'cant_decide', secret = true },
+  { id = 'vertigo', name = 'Vertigo', desc = 'Switch sessions 120 times in one burst', rarity = 'legendary', rule = 'vertigo', secret = true },
   { id = 'tabletennis', name = 'Table Tennis', desc = 'Bounce between two sessions six times', rarity = 'rare', rule = 'ping_pong' },
   { id = 'tour', name = 'Grand Tour', desc = 'Check on every agent (3+) in a few seconds', rarity = 'rare', rule = 'grand_tour' },
   { id = 'pot', name = 'Watched Pot', desc = 'Keep checking on an agent that is still working', rarity = 'common', rule = 'watched_pot' },

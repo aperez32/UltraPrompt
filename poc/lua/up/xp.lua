@@ -37,7 +37,7 @@ M.RULE_XP = {
   -- things that just happen while agents run, not things you did
   surge = 2, ctx_50 = 5, ctx_75 = 5, ctx_90 = 5,
   -- you, in the app: easy to do on purpose, so they pay little
-  channel_surfing = 2, switch_frenzy = 3, cant_decide = 3, pacing = 3, ping_pong = 3, grand_tour = 10,
+  channel_surfing = 2, switch_frenzy = 3, cant_decide = 3, pacing = 3, zapping = 4, spin_cycle = 4, centrifuge = 5, vertigo = 10, ping_pong = 3, grand_tour = 10,
   watched_pot = 2, staring_contest = 3, fast_fingers = 5, keyboard_warrior = 20, hunt_and_peck = 2,
   esc_spam = 1, second_thoughts = 1, back_at_desk = 5, still_there = 0, commitment_issues = 1,
 }

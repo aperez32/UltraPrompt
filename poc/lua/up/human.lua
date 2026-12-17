@@ -8,8 +8,9 @@
 -- derived events below reach the event log, with no key content in them.
 --
 -- Emits:
---   up.switch        { from, to, n (switches in the last WINDOW ms), gap }
---   up.switch_frenzy { n, step }  n switches within WINDOW, at each FRENZY step
+--   up.switch        { from, to, n (switches in this burst), gap }
+--   up.switch_frenzy { n, step }  n switches in one burst, at each FRENZY step
+--                    (a burst lasts while switches come within BURST_GAP)
 --   up.ping_pong     { n, a, b }  bouncing between the same two sessions
 --   up.grand_tour    { n }        every open session (3+) visited within TOUR_MS
 --   up.watched_pot   { n }        kept switching to an agent that is still working
@@ -25,8 +26,8 @@ local uv = vim.uv
 local api = vim.api
 local M = {}
 
-M.WINDOW = 10000           -- switch frenzy window
-M.FRENZY = { 5, 10, 20, 35 }
+M.BURST_GAP = 3000         -- a switch burst lasts while switches come this close
+M.FRENZY = { 5, 10, 20, 35, 50, 70, 95, 120 } -- rewards up the ladder, one burst
 M.PONG_GAP = 3000          -- max gap between bounces
 M.PONG = 6                 -- bounces per ping-pong event
 M.TOUR_MS = 8000
@@ -50,22 +51,26 @@ end
 
 -- ---- switching ------------------------------------------------------------------------
 
-local switches = {}   -- { t } within WINDOW
+local last_switch     -- ms
+local burst = 0       -- switches in this burst
 local frenzy = 0      -- FRENZY steps already fired in this burst
 local pong = { n = 0 }
 local tour = {}       -- sid -> last visit (ms)
 local watch = {}      -- sid -> switches to it while it worked this turn
 local typing          -- forward: reset on switch
 
+-- Forget the current switch burst (tests).
+function M.calm() last_switch, burst, frenzy = nil, 0, 0 end
+
 -- A switch you made (keys), from one session id to another.
 function M.switched(from, to)
   if not to or from == to then return end
   local t = uv.now()
-  local gap = #switches > 0 and t - switches[#switches] or nil
-  while #switches > 0 and t - switches[1] > M.WINDOW do table.remove(switches, 1) end
-  if #switches == 0 then frenzy = 0 end -- calm again: the next burst starts over
-  switches[#switches + 1] = t
-  local n = #switches
+  local gap = last_switch and t - last_switch or nil
+  if not gap or gap > M.BURST_GAP then burst, frenzy = 0, 0 end -- calm again: the next burst starts over
+  last_switch = t
+  burst = burst + 1
+  local n = burst
   typing.reset()
   emit('up.switch', { from = from, to = to, n = n, gap = gap }, to)
 

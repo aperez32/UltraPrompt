@@ -656,6 +656,32 @@ T.test('app: the workspace (your set of Claude sessions) is kept and Alt-c bring
   fresh()
 end)
 
+
+T.test('human: the switch ladder runs all the way to 120 in one burst, and resets when calm', function()
+  local human, events, game = require('up.human'), require('up.events'), require('up.game')
+  local steps = {}
+  local function spy(e) steps[#steps + 1] = e.d.n end
+  events.on('up.switch_frenzy', spy)
+  local before = vim.deepcopy(game.fired)
+  local gap = human.BURST_GAP
+  human.BURST_GAP = 400
+  T.sleep(500) -- start a fresh burst
+  -- rotate through three sessions (back and forth between two would also be ping-pong)
+  for i = 1, 125 do human.switched('ladder-a' .. (i % 3), 'ladder-a' .. ((i + 1) % 3)) end
+  T.eq(table.concat(steps, ','), table.concat(human.FRENZY, ','), 'every rung once, in order')
+  T.sleep(600) -- calm: the next burst starts over
+  for i = 1, 5 do human.switched('ladder-b' .. (i % 3), 'ladder-b' .. ((i + 1) % 3)) end
+  T.eq(steps[#steps], 5, 'a new burst starts at the bottom')
+  human.BURST_GAP = gap
+  human.calm()
+  events.off('up.switch_frenzy', spy)
+  T.sleep(300)
+  for _, k in ipairs({ 'zapping', 'spin_cycle', 'centrifuge', 'vertigo' }) do
+    assert((game.fired[k] or 0) > (before[k] or 0), 'did not fire: ' .. k)
+  end
+  require('up.banner').clear()
+end)
+
 T.test('telemetry: hooks arrive over HTTP; wrong token is rejected', function()
   local events = require('up.events')
   local telemetry = require('up.telemetry')

@@ -362,6 +362,27 @@ M.FRENZY = {
     if require('up.head').is_open() or require('up.demo').running() then return big('PACING', n .. ' switches', 'boom', nil, 3, 'fire') end
     require('up.head').speak(n .. ' switches. You are not supervising my machines. You are pacing the hallway, insect.')
   end },
+  { 'zapping', function(n)
+    big('ZAPPING', n .. ' switches · seen every channel twice', 'streak', 1600, 3, 'fire')
+    juice.coins({ n = 30 })
+  end },
+  { 'spin_cycle', function(n)
+    big('SPIN CYCLE', n .. ' switches', 'combo', 1800, 3, 'assemble')
+    juice.burst({ n = 50 })
+    juice.shake(400)
+  end },
+  { 'centrifuge', function(n)
+    big('CENTRIFUGE', n .. ' switches · the sidebar is a blur', 'boom', 2000, 4, 'zoom')
+    flash.strobe(nil, 6)
+    juice.shake(700)
+  end },
+  { 'vertigo', function(n)
+    big('VERTIGO', n .. ' switches · nobody is working', 'jackpot', 2600, 4, 'slam')
+    flash.pulse({ duration = 2500 })
+    juice.coins({ n = 100 })
+    juice.burst({ n = 60 })
+    require('up.wingman').roll({ line = "I'M GETTING DIZZY UP HERE, ROOKIE!" })
+  end },
 }
 local function frenzy_rules(e)
   local f = M.FRENZY[e.d.step]
