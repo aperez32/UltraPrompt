@@ -228,6 +228,25 @@ end
 
 -- ---- the pull ----------------------------------------------------------------------------
 
+-- A random spot on the stage (not over the sidebar), away from banners on screen.
+function M.spot()
+  local banner = require('up.banner')
+  local A = banner.area()
+  local h = 9
+  local best
+  for _ = 1, 12 do
+    local r = { row = A.row + math.random(0, math.max(0, A.h - h - 2)), col = A.col + math.random(0, math.max(0, A.w - W - 1)), w = W, h = h }
+    local free = true
+    for _, b in ipairs(banner.active()) do
+      local o = b.rect
+      if o and r.row < o.row + o.h and o.row < r.row + r.h and r.col < o.col + o.w and o.col < r.col + r.w then free = false end
+    end
+    best = best or r
+    if free then best = r break end
+  end
+  return best.row, best.col
+end
+
 local current = nil
 function M.is_open() return current ~= nil end
 
@@ -259,8 +278,8 @@ function M.pull(opts)
   current = st
 
   local buf = api.nvim_create_buf(false, true)
-  local row = opts.row or 2
-  local col = opts.col or math.max(0, vim.o.columns - W - 4)
+  local row, col = opts.row, opts.col
+  if not row or not col then row, col = M.spot() end
   local win = api.nvim_open_win(buf, false, {
     relative = 'editor', row = row, col = col, width = W, height = 9,
     style = 'minimal', border = 'none', zindex = 205, focusable = false, noautocmd = true,
@@ -303,11 +322,11 @@ function M.pull(opts)
       sound.play('jackpot')
       flash.pulse({ duration = 2500 })
       flash.strobe(nil, 8)
-      banner.show('JACKPOT', { sub = string.format('+%d CREDITS · 7 7 7', st.payout), ms = 2600, sound = 'streak', now = true })
+      banner.show('JACKPOT', { sub = string.format('+%d CREDITS · 7 7 7', st.payout), ms = 2600, sound = 'streak', now = true, style = 'slam' })
     elseif outcome == 'triple' then
       sound.play('win')
       flash.pulse({ duration = 1200 })
-      banner.show('WINNER', { sub = string.format('+%d CREDITS', st.payout), ms = 1600 })
+      banner.show('WINNER', { sub = string.format('+%d CREDITS', st.payout), ms = 1600, style = 'neon' })
     elseif outcome == 'pair' then
       -- paid back less than the bet, celebrated like a win anyway
       sound.play('win')

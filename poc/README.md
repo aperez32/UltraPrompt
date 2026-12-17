@@ -13,7 +13,7 @@ poc/ultraprompt --demo2   # demo 2, chaos mode
 
 Commands: `:UpClaude [dir]` (new Claude session), `:UpStats` (telemetry dashboard),
 `:UpDemo [1|2]` (the demos, see below), `:UpFake [name]` (a free fake agent session),
-`:UpHead [text]` (DAEMON speaks), `:UpRoll` (wingman), `:UpBanner [text]`, `:UpFlash`,
+`:UpHead [text]` (DAEMON speaks), `:UpRoll` (wingman), `:UpBanner [text]` (a random style), `:UpFlash`,
 `:UpDonut`, `:UpSound [name]`.
 Keys (work inside Claude too): `<A-j>`/`<A-k>` next/prev session, `<A-1>`..`<A-9>` jump,
 `<A-s>` dashboard; `gt`/`gT` in normal mode; `<C-\><C-n>` leaves terminal mode.
@@ -64,8 +64,17 @@ effects by tier, each rule with a cooldown, using the tactics in
   double / triple kill, all clear, speedrun, marathon, swarm, context 50/75/90%,
   memory wipe, spend and token milestones, full house, lazy / rage / polite
   prompts, night owl, good morning, welcome back
+- **banners** (`banner.lua`): ten styles placed around the stage (never over
+  the sidebar): slam, stamp, slide, ticker, neon, glitch, fire, drop, zoom,
+  assemble; up to two at once without overlapping, the rest queued by
+  importance. Lettering comes from 24 FIGlet/TOIlet fonts (ANSI Shadow, DOS
+  Rebel, Bloody, Future, Pagga…, shipped with pyfiglet, MIT) read by
+  `figlet.lua`, honoring each font's layout and skipping fonts that lack a
+  character. Events pick a fitting style (stamps for shipping, glitch for bad
+  news, fire for streaks); the rest are random, never the same twice in a row
 - **PROMPT SLOTS** (`slots.lua`): some prompts pull a slot machine (near
-  misses, losses disguised as wins, anticipation); `:UpSlots [outcome]`
+  misses, losses disguised as wins, anticipation) somewhere new each time;
+  `:UpSlots [outcome]`
 
 ## Demos
 
@@ -113,6 +122,7 @@ too, keeping swap files if there were unsaved edits.
 | IDE side (diffs, selection) | [coder/claudecode.nvim](https://github.com/coder/claudecode.nvim) (MIT) |
 | telemetry | Claude Code HTTP hooks + status line (`--settings`) and its built-in OpenTelemetry (OTLP/HTTP JSON) |
 | spinning donut | a1k0n's original `donut.c` (2006), compiled unmodified |
+| banner lettering | FIGlet / TOIlet fonts shipped with [pyfiglet](https://github.com/pwaller/pyfiglet) (MIT) |
 | 3D ASCII renderer | [autopawn/3d-ascii-viewer](https://github.com/autopawn/3d-ascii-viewer) (MIT), plus a 4-line light-direction patch |
 | DAEMON's face | MediaPipe canonical face mesh (Apache-2.0), posed by `tools/make_face.py` (trimesh) |
 | wingman's ship | Kenney Space Kit (CC0) |

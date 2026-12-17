@@ -188,6 +188,24 @@ function M.burst(opts)
   spawn(list)
 end
 
+-- Particles are { x, y (cells), vx, vy (cells/s), g (gravity), life (s), ch, hl }.
+function M.spawn(list)
+  local now = vim.uv.now()
+  for _, p in ipairs(list) do p.t0 = p.t0 or now; p.g = p.g or 30 end
+  spawn(list)
+end
+
+-- Embers rising off the top of a box (fire banners).
+M.EMBER_HL = { 'UpCoin3', 'UpCoin1', 'UpCoin2', 'UpPopBad' }
+function M.embers(row, col, w, n)
+  local list = {}
+  for _ = 1, n or 3 do
+    list[#list + 1] = { x = col + math.random(0, math.max(0, w - 1)), y = row, vx = math.random(-3, 3), vy = -math.random(6, 14),
+      g = 4, life = 1.0, ch = ({ '.', '˙', '*', '·' })[math.random(4)], hl = M.EMBER_HL[math.random(#M.EMBER_HL)] }
+  end
+  M.spawn(list)
+end
+
 function M.active() return #particles end
 function M.layer_win() return layer and layer.win end
 

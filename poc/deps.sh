@@ -48,6 +48,15 @@ if [ ! -x "$DEPS/pyenv/bin/python" ]; then
   python3 -m venv "$DEPS/pyenv"
   "$DEPS/pyenv/bin/pip" install -q trimesh numpy
 fi
+"$DEPS/pyenv/bin/python" -c 'import PIL, pyfiglet' 2>/dev/null || "$DEPS/pyenv/bin/pip" install -q pillow pyfiglet
+
+# FIGlet / TOIlet fonts for banners (shipped with pyfiglet, MIT)
+FONTS="calvin_s.flf future.tlf pagga.tlf emboss.tlf smblock.tlf cybermedium.flf small_shadow.flf bulbhead.flf
+  ansi_shadow.flf ansi_regular.flf elite.flf slant.flf doom.flf speed.flf graffiti.flf sub-zero.flf rectangles.flf
+  delta_corps_priest_1.flf dos_rebel.flf bloody.flf electronic.flf big_money-ne.flf 3d-ascii.flf fire_font-k.flf"
+PYFIGLET_FONTS="$("$DEPS/pyenv/bin/python" -c 'import os, pyfiglet; print(os.path.join(os.path.dirname(pyfiglet.__file__), "fonts"))')"
+mkdir -p "$DEPS/fonts"
+for f in $FONTS; do [ -f "$DEPS/fonts/$f" ] || cp "$PYFIGLET_FONTS/$f" "$DEPS/fonts/"; done
 [ -f "$MODELS/canonical_face_model.obj" ] || curl -sfL -o "$MODELS/canonical_face_model.obj" \
   https://raw.githubusercontent.com/google-ai-edge/mediapipe/master/mediapipe/modules/face_geometry/data/canonical_face_model.obj
 if [ ! -f "$MODELS/face.json" ] || [ "$DIR/tools/make_face.py" -nt "$MODELS/face.json" ]; then

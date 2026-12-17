@@ -54,23 +54,71 @@ T.test('sound: say speaks with the hardcoded voice (rendered to a file)', functi
   T.note('voice %s rendered %d bytes in %.0fms', sound.voice, st.size, ms)
 end)
 
-T.test('banner: big text float slams in, shakes, cycles color, closes', function()
-  local b = require('up.banner').show('KILL STREAK', { sub = 'x3 MULTIPLIER', ms = 700 })
-  local text = table.concat(T.lines(b.buf), '\n')
-  assert(text:find('█'), 'no block letters')
-  assert(text:find('x3 MULTIPLIER'), 'no subtitle')
-  local cols, borders = {}, {}
-  T.wait(500, function()
-    if not api.nvim_win_is_valid(b.win) then return false end
-    cols[api.nvim_win_get_config(b.win).col] = true
-    borders[vim.wo[b.win].winhighlight] = true
-    return b.frames >= 8
-  end, 'frames')
-  assert(vim.tbl_count(cols) > 1, 'did not shake')
-  assert(vim.tbl_count(borders) > 3, 'border color did not cycle')
-  T.wait(1000, function() return not api.nvim_win_is_valid(b.win) end, 'banner close')
-  T.note('%d frames, %d positions, %d border colors', b.frames, vim.tbl_count(cols), vim.tbl_count(borders))
-  for i, l in ipairs(require('up.font').render('KILL STREAK')) do T.out('       ' .. l) if i == 5 then break end end
+T.test('figlet: fonts render, honor their layout, and skip fonts missing characters', function()
+  local figlet = require('up.figlet')
+  local n = 0
+  for _, list in pairs(figlet.SIZES) do
+    for _, name in ipairs(list) do
+      local l = figlet.render('ABC', name)
+      assert(l and #l > 0, 'font did not render: ' .. name)
+      n = n + 1
+    end
+  end
+  T.eq(figlet.font('ansi_regular').fit, false, 'ansi_regular is full width')
+  T.eq(figlet.font('slant').fit, true, 'slant fits letters together')
+  assert(not figlet.covers('X8', 'delta_corps_priest_1'), 'delta has no digits')
+  local lines, name = figlet.fit('COMBO X8', 'large', 200)
+  assert(lines and name ~= 'delta_corps_priest_1', 'fit picks a font that draws every character')
+  T.note('%d fonts; picked %s for COMBO X8', n, name)
+  for _, l in ipairs(figlet.render('X8', 'ansi_shadow')) do T.out('       ' .. l) end
+end)
+
+T.test('banner: ten styles, placed around the stage, two at a time, the rest queued', function()
+  local banner = require('up.banner')
+  banner.clear()
+  local A = banner.area()
+  local seen = {}
+  for _, style in ipairs(banner.STYLES) do
+    local b = banner.show('COMBO ×8', { style = style, sub = 'RAMPAGE', ms = 600, now = true })
+    assert(b, style .. ' did not show')
+    T.wait(800, function() return b.frames >= 4 end, style .. ' frames')
+    assert(b.rect.col >= A.col and b.rect.col + b.rect.w <= A.col + A.w + 2, style .. ' stays on the stage')
+    local text = table.concat(T.lines(b.buf), '\n')
+    assert(text:find('%S'), style .. ' drew nothing')
+    if style ~= 'assemble' and style ~= 'ticker' then assert(text:find('RAMPAGE'), style .. ' lost its subtitle') end
+    seen[#seen + 1] = string.format('%s@%d,%d', style, b.rect.row, b.rect.col)
+    T.wait(2500, function() return b.closed end, style .. ' closes')
+  end
+  T.note('%s', table.concat(seen, ' '))
+  -- concurrency: at most MAX_ACTIVE at once, never overlapping; the rest wait
+  local hs = {}
+  for k = 1, 4 do hs[k] = banner.show('WAVE ' .. k, { ms = 700, style = 'stamp' }) end
+  T.eq(#banner.active(), banner.MAX_ACTIVE, 'two on screen')
+  T.eq(banner.queued(), 2, 'two waiting')
+  local a, b = banner.active()[1].rect, banner.active()[2].rect
+  assert(not (a.row < b.row + b.h and b.row < a.row + a.h and a.col < b.col + b.w and b.col < a.col + a.w), 'no overlap')
+  T.wait(4000, function() return #banner.active() == 0 and banner.queued() == 0 end, 'queue drains')
+  -- the sidebar is off limits
+  require('up.sessions').open_sidebar()
+  local r = banner.show('SIDE', { style = 'stamp', now = true, ms = 300 }).rect
+  assert(r.col >= require('up.sidebar').width, 'banner over the sidebar')
+  banner.clear()
+end)
+
+T.test('slots: the machine shows up somewhere different each time, off the sidebar', function()
+  local slots, banner = require('up.slots'), require('up.banner')
+  local A = banner.area()
+  local spots = {}
+  for _ = 1, 6 do
+    local row, col = slots.spot()
+    assert(col >= A.col and row >= A.row, 'on the stage')
+    spots[row .. ',' .. col] = true
+  end
+  assert(vim.tbl_count(spots) >= 4, 'not random enough: ' .. vim.tbl_count(spots))
+  local st = slots.pull({ outcome = 'loss', speed = 0.1 })
+  local cfg = api.nvim_win_get_config(st.win)
+  assert(cfg.col >= A.col, 'machine over the sidebar')
+  st.close()
 end)
 
 T.test('flash: UI colors pulse, then restore exactly', function()

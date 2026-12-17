@@ -39,7 +39,10 @@ local function name_of(sid)
   local s = require('up.sessions').by_id[sid]
   return s and s.name or 'agent'
 end
-local function big(text, sub, snd, ms, tier) banner.show(text, { sub = sub, sound = snd, ms = ms or 1700, tier = tier }) end
+-- style: one of banner.STYLES (nil = random); tone for stamp / drop
+local function big(text, sub, snd, ms, tier, style, tone)
+  banner.show(text, { sub = sub, sound = snd, ms = ms or 1700, tier = tier, style = style, tone = tone })
+end
 local function meter_popup(text, hl)
   -- rises off the combo meter at the top of the sidebar
   local sessions = require('up.sessions')
@@ -77,7 +80,7 @@ local function prompt_rules(e, raw)
   local caps = letters:gsub('[^%u]', '')
   local now = os.time()
   if stats.today().prompts == 1 then
-    fire('first_prompt_today', function() big('GOOD MORNING', os.date('%A') .. ' · let the agents cook', 'combo', 1800) end)
+    fire('first_prompt_today', function() big('GOOD MORNING', os.date('%A') .. ' · let the agents cook', 'combo', 1800, 2, 'neon') end)
   elseif last_prompt_at and now - last_prompt_at >= 1800 then
     fire('welcome_back', function() banner.toast(string.format('welcome back · %d min away', math.floor((now - last_prompt_at) / 60)), { kind = 'info' }) end)
   end
@@ -101,14 +104,14 @@ local function combo_step(e)
   local subs = M.COMBO_SUBS[n]
   if subs then
     fire('combo_' .. n, function()
-      big('COMBO ×' .. n, pick(subs), n >= 8 and 'streak' or 'combo', 1600, n >= 13 and 4 or (n >= 5 and 3 or 2))
+      big('COMBO ×' .. n, pick(subs), n >= 8 and 'streak' or 'combo', 1600, n >= 13 and 4 or (n >= 5 and 3 or 2), ({ [5] = 'fire', [8] = 'zoom', [13] = 'assemble', [21] = 'assemble' })[n])
       if n >= 5 then juice.coins({ n = 20 + n * 3 }) end
       if n >= 8 then flash.pulse({ duration = 1500 }) end
       if n >= 13 then flash.strobe(nil, 6); juice.burst({ n = 50 }) end
       if n == 8 then require('up.wingman').roll({ line = 'COMBO ×8! KEEP IT UP, ROOKIE!' }) end
     end)
   elseif n > 21 and n % 5 == 0 then
-    fire('combo_more', function() big('COMBO ×' .. n, 'SOMEBODY STOP THEM', 'streak', nil, 4); juice.coins({ n = 60 }) end)
+    fire('combo_more', function() big('COMBO ×' .. n, 'SOMEBODY STOP THEM', 'streak', nil, 4, 'fire'); juice.coins({ n = 60 }) end)
   end
 end
 
@@ -116,7 +119,7 @@ local function combo_end(e)
   local d = e.d
   if d.record then
     fire('high_score', function()
-      big('NEW HIGH SCORE', string.format('%s PTS · COMBO ×%d', require('up.sidebar').commas(d.score), d.n), 'jackpot', 2600, 4)
+      big('NEW HIGH SCORE', string.format('%s PTS · COMBO ×%d', require('up.sidebar').commas(d.score), d.n), 'jackpot', 2600, 4, 'assemble')
       juice.coins({ n = 70 })
       juice.burst({ n = 40 })
       flash.pulse({ duration = 2000 })
@@ -174,14 +177,14 @@ local function tool_rules(e)
     local size = d.diff.added + d.diff.removed
     local sub = string.format('+%d −%d · %s', d.diff.added, d.diff.removed, cmd)
     if size >= 1000 then
-      fire('monster_diff', function() big('MONSTER DIFF', sub, 'boom', 2200, 3); flash.strobe(nil, 6); juice.coins({ n = 60 }); juice.shake(600) end)
+      fire('monster_diff', function() big('MONSTER DIFF', sub, 'boom', 2200, 3, 'zoom'); flash.strobe(nil, 6); juice.coins({ n = 60 }); juice.shake(600) end)
     elseif size >= 200 then
-      fire('huge_edit', function() big('HUGE EDIT', sub, 'streak', 1800); juice.coins({ n = 30 }); juice.shake(400) end)
+      fire('huge_edit', function() big('HUGE EDIT', sub, 'streak', 1800, 2, 'drop', 'gold'); juice.coins({ n = 30 }); juice.shake(400) end)
     elseif size >= 50 and ok('big_edit', 4000) then
-      fire('big_edit', function() big('BIG EDIT', sub, 'combo', 1300, 1) end)
+      fire('big_edit', function() big('BIG EDIT', sub, 'combo', 1300, 1, 'ticker') end)
     end
     if d.diff.removed - d.diff.added >= 100 then
-      fire('demolition', function() big('DEMOLITION', string.format('−%d lines', d.diff.removed - d.diff.added), 'boom') end)
+      fire('demolition', function() big('DEMOLITION', string.format('−%d lines', d.diff.removed - d.diff.added), 'boom', nil, 2, 'glitch') end)
     end
   end
   if name == 'Write' and d.ok and d.diff and d.diff.removed == 0 then
@@ -209,9 +212,9 @@ local function tool_rules(e)
       else
         if st.tests_failed then
           st.tests_failed = false
-          fire('red_to_green', function() big('GREEN', 'tests pass · ' .. name_of(sid), 'combo', 1600); juice.burst({ n = 40 }) end)
+          fire('red_to_green', function() big('GREEN', 'tests pass · ' .. name_of(sid), 'combo', 1600, 2, 'neon'); juice.burst({ n = 40 }) end)
         elseif not st.tested and st.edited then
-          fire('first_try', function() big('FIRST TRY', 'tests pass · ' .. name_of(sid), 'win', 1400); juice.coins({ n = 25 }) end)
+          fire('first_try', function() big('FIRST TRY', 'tests pass · ' .. name_of(sid), 'win', 1400, 2, 'stamp', 'good'); juice.coins({ n = 25 }) end)
         end
       end
       st.tested = true
@@ -219,11 +222,11 @@ local function tool_rules(e)
     if danger(cmd) then
       fire('danger_command', function() juice.impact('#ff0033'); banner.toast('⚠ DANGER · ' .. cmd, { kind = 'alert', ms = 6000 }); sound.play('alarm') end)
     end
-    if d.ok and cmd:find('git%s+commit') then fire('commit', function() big('COMMITTED', name_of(sid), 'coin', 1500); juice.coins({ n = 20 }) end) end
-    if d.ok and cmd:find('git%s+push') then fire('push', function() big('SHIPPED', name_of(sid), 'streak', 1600, 3); juice.coins({ n = 40 }) end) end
+    if d.ok and cmd:find('git%s+commit') then fire('commit', function() big('COMMITTED', name_of(sid), 'coin', 1500, 2, 'stamp', 'info'); juice.coins({ n = 20 }) end) end
+    if d.ok and cmd:find('git%s+push') then fire('push', function() big('SHIPPED', name_of(sid), 'streak', 1600, 3, 'slide'); juice.coins({ n = 40 }) end) end
     if d.ok and cmd:find('gh%s+pr%s+create') then
       fire('pr_opened', function()
-        big('PR OPENED', name_of(sid), 'jackpot', 2000, 3)
+        big('PR OPENED', name_of(sid), 'jackpot', 2000, 3, 'zoom')
         juice.coins({ n = 50 })
         require('up.wingman').roll({ line = 'PR OPENED! SHIP IT, ROOKIE!' })
       end)
@@ -252,20 +255,20 @@ local function turn_rules(e)
   for _, x in ipairs(done_times) do if now - x <= 5000 then recent = recent + 1 end end
   while #done_times > 0 and now - done_times[1] > 5000 do table.remove(done_times, 1) end
   if recent >= 3 and ok('triple_kill', 15000) then
-    fire('triple_kill', function() big('TRIPLE KILL', '3 agents done in 5s', 'streak', 2000, 3); juice.coins({ n = 60 }); flash.strobe(nil, 4) end)
+    fire('triple_kill', function() big('TRIPLE KILL', '3 agents done in 5s', 'streak', 2000, 3, 'fire'); juice.coins({ n = 60 }); flash.strobe(nil, 4) end)
   elseif recent == 2 and ok('double_kill', 15000) then
-    fire('double_kill', function() big('DOUBLE KILL', '2 agents done in 5s', 'combo', 1600); juice.coins({ n = 30 }) end)
+    fire('double_kill', function() big('DOUBLE KILL', '2 agents done in 5s', 'combo', 1600, 2, 'slide'); juice.coins({ n = 30 }) end)
   end
 
   local ms, tools = t.ms or 0, t.tools or 0
-  if tools >= 50 then fire('big_turn', function() big('BIG TURN', tools .. ' tool calls', 'streak') end)
-  elseif tools >= 25 then fire('big_turn', function() big('BIG TURN', tools .. ' tool calls', 'combo') end) end
-  if ms >= 600000 then fire('marathon', function() big('MARATHON', string.format('%d min turn', math.floor(ms / 60000)), 'streak') end)
+  if tools >= 50 then fire('big_turn', function() big('BIG TURN', tools .. ' tool calls', 'streak', nil, 2, 'ticker') end)
+  elseif tools >= 25 then fire('big_turn', function() big('BIG TURN', tools .. ' tool calls', 'combo', nil, 2, 'ticker') end) end
+  if ms >= 600000 then fire('marathon', function() big('MARATHON', string.format('%d min turn', math.floor(ms / 60000)), 'streak', nil, 2, 'ticker') end)
   elseif ms > 0 and ms < 15000 and (t.added or 0) + (t.removed or 0) > 0 then
     fire('speedrun', function() juice.popup_session(sid, string.format('SPEEDRUN %.0fs', ms / 1000), 'gold') end)
   end
   if tools >= 5 and (t.fail or 0) == 0 and tested_ok then
-    fire('flawless', function() big('FLAWLESS', string.format('%d tools · 0 failures · tests green', tools), 'win', 1500); juice.burst({ n = 30 }) end)
+    fire('flawless', function() big('FLAWLESS', string.format('%d tools · 0 failures · tests green', tools), 'win', 1500, 2, 'stamp', 'gold'); juice.burst({ n = 30 }) end)
   end
 
   -- all clear: every open session idle or done
@@ -324,7 +327,7 @@ local function sessions_rules()
   local n = 0
   for _, s in ipairs(require('up.sessions').list) do if not s.exited then n = n + 1 end end
   for _, m in ipairs({ 3, 5, 8 }) do
-    if open_seen < m and n >= m then fire('full_house_' .. m, function() big('FULL HOUSE', n .. ' agents running', 'combo', 1500) end) end
+    if open_seen < m and n >= m then fire('full_house_' .. m, function() big('FULL HOUSE', n .. ' agents running', 'combo', 1500, 2, 'neon') end) end
   end
   open_seen = n
 end
@@ -347,11 +350,11 @@ function M.setup()
   end
   on('up.interrupt', aborted)
   on('Interrupt', aborted)
-  on('PreCompact', function() fire('memory_wipe', function() big('MEMORY WIPE', 'compacting context', 'boom', 1600, 3); flash.strobe(nil, 3) end) end)
+  on('PreCompact', function() fire('memory_wipe', function() big('MEMORY WIPE', 'compacting context', 'boom', 1600, 3, 'glitch'); flash.strobe(nil, 3) end) end)
   on('SubagentStart', function(e)
     local rec = stats.sessions[e.sid]
     juice.popup_session(e.sid, '◆ SUBAGENT', 'info')
-    if rec and (rec.subagents_live or 0) >= 3 then fire('swarm', function() big('SWARM', rec.subagents_live .. ' subagents at once', 'streak', nil, 3) end) end
+    if rec and (rec.subagents_live or 0) >= 3 then fire('swarm', function() big('SWARM', rec.subagents_live .. ' subagents at once', 'streak', nil, 3, 'drop', 'info') end) end
   end)
   on('PermissionRequest', function(e)
     local cmd = e.d.tool_input and e.d.tool_input.command or ''
