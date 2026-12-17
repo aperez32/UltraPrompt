@@ -262,9 +262,11 @@ end)
 T.test('psychic: a levitating brain reads your mind, moves your sessions, fakes a quit, sees your next prompt', function()
   local psychic, game, events, sessions = require('up.psychic'), require('up.game'), require('up.events'), require('up.sessions')
   fresh()
-  -- its own throwaway level and achievements: no surprise level-ups mid-test
+  -- its own throwaway level, achievements and scoreboard: no surprise level-ups
+  -- mid-test, and the combo its prompts build ends here, not in a later test
   require('up.xp').sandbox(true)
   require('up.achievements').sandbox(true)
+  require('up.combo').sandbox(true)
   -- another project's transcript on this machine: the psychic must never bring it up
   local dir = vim.fn.tempname()
   local old_env = vim.env.CLAUDE_CONFIG_DIR
@@ -377,6 +379,8 @@ T.test('psychic: a levitating brain reads your mind, moves your sessions, fakes 
   assert(require('up.achievements').unlocked('prophet'), 'achievement')
   sessions.close(a, { force = true })
   sessions.close(b, { force = true })
+  require('up.combo').finish()
+  require('up.combo').sandbox(false)
   require('up.xp').sandbox(false)
   require('up.achievements').sandbox(false)
   fresh()
@@ -460,6 +464,9 @@ T.test('combo: prompts chain, tool calls score x combo, the meter drains, high s
   local timeout = combo.TIMEOUT
   combo.TIMEOUT = 600
   local function hook(kind, p) p = p or {}; p.hook_event_name = kind; p.session_id = 'combo-1'; events.emit({ src = 'hook', sid = 'combo-1', kind = kind, d = events.slim_hook(p), raw = p }) end
+  -- a combo left running by an earlier test would end on our first prompt and
+  -- set its own high score: start from an empty meter
+  combo.state = { n = 0, hits = 0, score = 0, last = 0, started = 0 }
   local best0 = combo.records().best_score
   hook('UserPromptSubmit', { prompt = 'one' })
   hook('UserPromptSubmit', { prompt = 'two' })
