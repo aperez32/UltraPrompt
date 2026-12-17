@@ -532,6 +532,8 @@ end)
 
 
 T.test('app: Alt-q asks first while agents work; Alt-r saves Claude sessions and brings them back', function()
+  local orig_find = require('up.resume').find
+  require('up.resume').find = function() return '/transcript' end -- test sessions have none
   local app, sessions, stats, resume = require('up.app'), require('up.sessions'), require('up.stats'), require('up.resume')
   fresh()
   -- a "claude" session (fake binary) and a fake agent (not restored)
@@ -567,11 +569,14 @@ T.test('app: Alt-q asks first while agents work; Alt-r saves Claude sessions and
   assert(not io.open(app.restart_file()), 'restart file consumed')
   -- a session is "in use" only by a real claude process, not by our own launcher
   assert(not resume.in_use('00000000-dead-beef-0000-000000000000'), 'unknown id not in use')
+  require('up.resume').find = orig_find
   fresh()
 end)
 
 
 T.test('app: the workspace (your set of Claude sessions) is kept and Alt-c brings it back', function()
+  local orig_find = require('up.resume').find
+  require('up.resume').find = function() return '/transcript' end -- test sessions have none
   local app, sessions, resume = require('up.app'), require('up.sessions'), require('up.resume')
   fresh()
   os.remove(app.workspace_file())
@@ -601,6 +606,29 @@ T.test('app: the workspace (your set of Claude sessions) is kept and Alt-c bring
   T.wait(3000, function() return app.restored ~= nil end, 'continue done')
   resume.open = orig
   T.eq(table.concat(opened, ','), a.id, 'resumed the saved set')
+  -- prompt-less sessions are skipped, and saying so; all open already: says so
+  local toasts = {}
+  local orig_toast = require('up.banner').toast
+  require('up.banner').toast = function(t, o) toasts[#toasts + 1] = t; return orig_toast(t, o) end
+  require('up.resume').find = function() return nil end
+  app.resume_all({ { id = 'never-prompted', cwd = '/tmp' } }, 'continued')
+  T.wait(2000, function() return app.restored ~= nil end, 'skip done')
+  assert(table.concat(toasts, '|'):find('never got a prompt'), 'explains the skip')
+  require('up.resume').find = function() return '/transcript' end
+  local c = sessions.new({ name = 'open', bin = 'cat', args = {} })
+  app.resume_all({ { id = c.id, cwd = '/tmp' } }, 'continued')
+  T.wait(2000, function() return app.restored ~= nil end, 'all-open done')
+  assert(table.concat(toasts, '|'):find('already open'), 'says it is all open already')
+  -- nothing saved: offers the picker instead
+  os.remove(app.workspace_file())
+  local picked = false
+  local orig_cmd = require('up.resume').command
+  require('up.resume').command = function() picked = true end
+  app.continue()
+  require('up.resume').command = orig_cmd
+  require('up.banner').toast = orig_toast
+  assert(picked, 'falls back to the picker')
+  require('up.resume').find = orig_find
   fresh()
 end)
 

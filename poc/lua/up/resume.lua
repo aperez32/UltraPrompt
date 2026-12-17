@@ -138,6 +138,16 @@ function M.open(info)
   return sessions.new({ resume = info.id, cwd = info.cwd, name = name })
 end
 
+-- The transcript of a session id, or nil. A session that never got a prompt
+-- has none, and `claude --resume` can't bring it back.
+function M.find(id)
+  for dir, kind in vim.fs.dir(M.root()) do
+    local p = M.root() .. '/' .. dir .. '/' .. id .. '.jsonl'
+    if kind == 'directory' and uv.fs_stat(p) then return p end
+  end
+  return nil
+end
+
 -- :UpResume [id|last]
 function M.command(arg)
   arg = vim.trim(arg or '')

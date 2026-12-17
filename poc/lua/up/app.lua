@@ -64,7 +64,7 @@ function M.snapshot()
   local sessions = require('up.sessions')
   local out = {}
   for i, s in ipairs(sessions.list) do
-    if s.claude and not s.exited then
+    if s.claude and not s.exited and require('up.resume').find(s.id) then
       out[#out + 1] = { id = s.id, cwd = s.cwd, name = s.name, current = i == sessions.cur }
     end
   end
@@ -87,7 +87,7 @@ end
 -- what: 'restarted' | 'continued' (for the toast)
 function M.resume_all(list, what)
   local resume, sessions = require('up.resume'), require('up.sessions')
-  local n, cur = 0, nil
+  local n, cur, already, empty = 0, nil, 0, 0
   M.restored = nil
   M.restoring_workspace = true -- don't record a half-restored set
   local function open(i, tries)
@@ -96,11 +96,16 @@ function M.resume_all(list, what)
       M.restoring_workspace = false
       M.save_workspace({ keep_if_empty = true })
       if cur then sessions.switch(sessions.index(cur)) end
-      if n > 0 then require('up.banner').toast(string.format('%s · %d session%s back', what, n, n == 1 and '' or 's'), { kind = 'info' }) end
+      local banner = require('up.banner')
+      if n > 0 then banner.toast(string.format('%s · %d session%s back', what, n, n == 1 and '' or 's'), { kind = 'info' })
+      elseif already > 0 and already + empty == #list then banner.toast('everything from last time is already open', { kind = 'info' })
+      end
+      if empty > 0 then banner.toast(string.format('%d session%s never got a prompt: nothing to bring back', empty, empty == 1 and '' or 's'), { kind = 'info' }) end
       M.restored = n
       return
     end
-    if sessions.by_id[x.id] then return open(i + 1, 0) end -- already open here
+    if sessions.by_id[x.id] then already = already + 1; return open(i + 1, 0) end -- already open here
+    if not resume.find(x.id) then empty = empty + 1; return open(i + 1, 0) end -- never got a prompt: nothing to resume
     if resume.in_use(x.id) and tries < 12 then
       return vim.defer_fn(function() open(i, tries + 1) end, 500)
     end
@@ -156,7 +161,9 @@ function M.continue()
   local ws = M.workspace()
   local list = ws and ws.sessions or {}
   if #list == 0 then
-    require('up.banner').toast('no sessions from last time', { kind = 'info' })
+    -- nothing saved (yet: it's kept from now on): pick a session instead
+    require('up.banner').toast('nothing saved from last time yet · pick a session to resume', { kind = 'info', ms = 5000 })
+    require('up.resume').command('')
     return 0
   end
   require('up.sessions').open_sidebar()
