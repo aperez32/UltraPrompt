@@ -336,6 +336,7 @@ S.glitch = function(h, c)
   return function(frame)
     local out, rows = {}, {}
     for i, l in ipairs(body) do
+      if i > #lines then out[i] = l; rows[i - 1] = 'UpBan_badB' goto continue end -- the subtitle stays readable
       local chars = vim.fn.split(l, '\\zs')
       if math.random() < 0.06 * #chars / 10 then
         for _ = 1, math.random(1, 4) do chars[math.random(#chars)] = GL[math.random(#GL)] end
@@ -345,7 +346,8 @@ S.glitch = function(h, c)
       if off > 0 then s = string.rep(' ', off) .. cpart(s, 0, vim.fn.strchars(s) - off)
       elseif off < 0 then s = cpart(s, -off, vim.fn.strchars(s)) .. string.rep(' ', -off) end
       out[i] = s
-      rows[i - 1] = (i <= #lines) and COL[math.random(#COL)] or 'UpBan_badB'
+      rows[i - 1] = COL[math.random(#COL)]
+      ::continue::
     end
     api.nvim_buf_set_lines(h.buf, 0, -1, false, out)
     paint(h.buf, rows)

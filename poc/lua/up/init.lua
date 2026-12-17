@@ -64,6 +64,8 @@ function M.setup(opts)
   cmd('UpFlash',function() require('up.flash').pulse({ duration = 1500 }); require('up.flash').strobe(nil, 6) end, {})
   cmd('UpSound', function(a) require('up.sound').play(a.args ~= '' and a.args or 'combo') end, { nargs = '?', complete = function() return vim.tbl_keys(require('up.sound').effects) end })
   cmd('UpDemo', function(a) require('up.demo').run({ which = a.args ~= '' and a.args or 1 }) end, { nargs = '?', complete = function() return { '1', '2' } end })
+  cmd('UpResume', function(a) require('up.resume').command(a.args) end,
+    { nargs = '?', desc = 'resume a Claude Code session here (picker, an id, or last)' })
   cmd('UpSlots', function(a) require('up.slots').pull({ outcome = a.args ~= '' and a.args or nil }) end,
     { nargs = '?', complete = function() return { 'jackpot', 'triple', 'pair', 'near', 'loss' } end })
   cmd('UpStats', function() require('up.dashboard').toggle() end, {})

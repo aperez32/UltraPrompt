@@ -437,6 +437,48 @@ T.test('xp: game rules pay XP, level ups get LEVEL UP / PROMOTED', function()
   xp.sandbox(false)
 end)
 
+
+T.test('resume: the picker reads transcripts (head for cwd and prompt, tail for title)', function()
+  local R, sessions = require('up.resume'), require('up.sessions')
+  fresh()
+  local dir = vim.fn.tempname()
+  local old_env = vim.env.CLAUDE_CONFIG_DIR
+  vim.env.CLAUDE_CONFIG_DIR = dir
+  local proj = dir .. '/projects/-tmp-proj'
+  vim.fn.mkdir(proj, 'p')
+  local id1, id2 = '11111111-2222-3333-4444-555555555555', '66666666-7777-8888-9999-aaaaaaaaaaaa'
+  local cwd = vim.fn.tempname()
+  vim.fn.mkdir(cwd, 'p')
+  local function write(id, lines, age)
+    local f = assert(io.open(proj .. '/' .. id .. '.jsonl', 'w'))
+    for _, l in ipairs(lines) do f:write(vim.json.encode(l) .. '\n') end
+    f:close()
+    vim.uv.fs_utime(proj .. '/' .. id .. '.jsonl', os.time() - age, os.time() - age)
+  end
+  write(id1, {
+    { type = 'mode', sessionId = id1 },
+    { type = 'user', cwd = cwd, isMeta = true, message = { role = 'user', content = '<command-name>/clear</command-name>' } },
+    { type = 'user', cwd = cwd, message = { role = 'user', content = { { type = 'text', text = 'build the   thing' } } } },
+    { type = 'ai-title', aiTitle = 'Old title' }, { type = 'ai-title', aiTitle = 'Build the thing' },
+  }, 3600)
+  write(id2, { { type = 'user', cwd = cwd, message = { role = 'user', content = 'second one' } } }, 10)
+  local list = R.list()
+  vim.env.CLAUDE_CONFIG_DIR = old_env
+  T.eq(#list, 2, 'both sessions')
+  T.eq(list[1].id, id2, 'newest first')
+  T.eq(list[2].title, 'Build the thing', 'latest title wins')
+  T.eq(list[2].first, 'build the thing', 'first real prompt (whitespace squeezed)')
+  T.eq(list[2].cwd, cwd, 'cwd')
+  assert(R.label(list[2]):find('1h ago') and R.label(list[2]):find('Build the thing'), R.label(list[2]))
+  -- opening runs `claude --resume <id>` in that folder and keeps the id
+  local s = sessions.new({ resume = id1, cwd = cwd, name = 'resumed', bin = 'echo' })
+  T.eq(s.id, id1, 'keeps the id')
+  T.wait(3000, function() return sessions.screen(s):find('--resume ' .. id1, 1, true) end, 'claude --resume <id>')
+  assert(not sessions.screen(s):find('session%-id'), 'no new session id')
+  T.eq(s.cwd, cwd, 'runs in the session folder')
+  fresh()
+end)
+
 T.test('telemetry: hooks arrive over HTTP; wrong token is rejected', function()
   local events = require('up.events')
   local telemetry = require('up.telemetry')

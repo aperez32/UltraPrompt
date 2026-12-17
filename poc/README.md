@@ -11,12 +11,22 @@ poc/ultraprompt --demo    # demo 1, the workday: fake agents, no tokens, its own
 poc/ultraprompt --demo2   # demo 2, chaos mode
 ```
 
-Commands: `:UpClaude [dir]` (new Claude session), `:UpStats` (telemetry dashboard),
+Commands: `:UpClaude [dir]` (new Claude session), `:UpResume [id|last]` (continue an existing one here), `:UpStats` (telemetry dashboard),
 `:UpDemo [1|2]` (the demos, see below), `:UpFake [name]` (a free fake agent session),
 `:UpHead [text]` (DAEMON speaks), `:UpRoll` (wingman), `:UpBanner [text]` (a random style), `:UpFlash`,
 `:UpDonut`, `:UpSound [name]`.
 Keys (work inside Claude too): `<A-j>`/`<A-k>` next/prev session, `<A-1>`..`<A-9>` jump,
 `<A-s>` dashboard; `gt`/`gT` in normal mode; `<C-\><C-n>` leaves terminal mode.
+
+## Bring a session in
+
+`:UpResume` (or `poc/ultraprompt --resume`) lists your recent Claude Code
+sessions from `~/.claude/projects` (newest first, with project and title) and
+continues the one you pick here with `claude --resume <id>`, in its own folder,
+with our hooks, telemetry and a sidebar card like any session. `:UpResume <id>`
+or `:UpResume last` skip the picker. A session keeps its id, so its history
+and its card line up. Close it wherever else it's open first: two processes
+on one transcript would interleave (ULTRAPROMPT refuses when it can tell).
 
 ## Telemetry
 

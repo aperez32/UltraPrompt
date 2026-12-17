@@ -83,16 +83,17 @@ end)
 
 -- ---- sessions ---------------------------------------------------------------
 
--- opts: { cwd, name, args (extra claude args), cmd (override the whole
--- command, e.g. a fake program in tests), env }
+-- opts: { cwd, name, args (extra claude args), resume (an existing session
+-- id: `claude --resume`, it keeps its id), cmd (override the whole command,
+-- e.g. a fake program in tests), env }
 function M.new(opts)
   opts = opts or {}
-  local id = uuid()
+  local id = opts.resume or uuid()
   local cwd = opts.cwd or vim.fn.getcwd()
   local cmd = opts.cmd
   if not cmd then
     local bin = opts.bin or 'claude'
-    cmd = { bin, '--session-id', id, '--settings', telemetry.settings(telemetry._version or nil) }
+    cmd = { bin, opts.resume and '--resume' or '--session-id', id, '--settings', telemetry.settings(telemetry._version or nil) }
     vim.list_extend(cmd, opts.args or {})
     -- If ULTRAPROMPT itself was started from inside a Claude Code session,
     -- don't let that session's markers leak into ours (they turn off
@@ -110,7 +111,7 @@ function M.new(opts)
   local buf = api.nvim_create_buf(true, false)
   local win = M.main_win()
   api.nvim_win_set_buf(win, buf)
-  local s = { id = id, buf = buf, cwd = cwd, name = opts.name or vim.fn.fnamemodify(cwd, ':t') }
+  local s = { id = id, buf = buf, cwd = cwd, name = opts.name or vim.fn.fnamemodify(cwd, ':t'), resumed = opts.resume ~= nil }
   api.nvim_win_call(win, function()
     s.job = vim.fn.jobstart(cmd, {
       term = true, cwd = cwd, env = env,

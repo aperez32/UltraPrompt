@@ -198,4 +198,25 @@ T.run(function()
   sessions.close_all()
   pcall(vim.cmd, 'ClaudeCodeStop')
   T.sleep(500)
+
+T.test('resume: an existing session continues here with the same id (no prompt, free)', function()
+  local R, events, stats = require('up.resume'), require('up.events'), require('up.stats')
+  local target
+  for _, s in ipairs(R.list({ limit = 60 })) do
+    if s.cwd:find('%.sandbox$') then target = s break end
+  end
+  assert(target, 'no sandbox session to resume (run this suite once first)')
+  local starts = {}
+  local function on(e) starts[#starts + 1] = e end
+  events.on('SessionStart', on)
+  local s = R.open(target)
+  T.eq(s.id, target.id, 'keeps the transcript id')
+  T.wait(30000, function() return #starts > 0 end, 'SessionStart hook')
+  events.off('SessionStart', on)
+  T.eq(starts[1].sid, target.id, 'hooks report the resumed id')
+  T.eq(starts[1].d.source, 'resume', 'source')
+  T.wait(20000, function() return stats.sessions[target.id] and stats.sessions[target.id].ctx end, 'status line on its card')
+  pcall(vim.fn.jobstop, s.job)
+end)
+
 end)
