@@ -1,7 +1,10 @@
 -- Sessions: each one is the real interactive `claude` in a terminal buffer,
--- shown in the main window, with a sidebar listing them all.
+-- shown in the main window, with live cards in the left sidebar.
 
 local telemetry = require('up.telemetry')
+local events = require('up.events')
+local stats = require('up.stats')
+local sidebar = require('up.sidebar')
 local api = vim.api
 local M = { list = {}, cur = 0, by_id = {} }
 
@@ -10,11 +13,6 @@ M.INHERITED = {
   'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_SESSION_ATTENDED',
   'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN', 'CLAUDE_CODE_CHILD_NOTES_DIR',
 }
-
-local SPIN ={ '⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏' }
-
-api.nvim_set_hl(0, 'UpSidebarHead', { fg = '#000000', bg = '#00e5ff', bold = true, default = true })
-api.nvim_set_hl(0, 'UpSidebarCur', { fg = '#ff33cc', bold = true, default = true })
 
 local function uuid()
   local b = {}
@@ -45,30 +43,39 @@ function M.open_sidebar()
   if M.sidebar_open() then return end
   local main = M.main_win()
   M.side_buf = M.side_buf and api.nvim_buf_is_valid(M.side_buf) and M.side_buf or api.nvim_create_buf(false, true)
-  M.side_win = api.nvim_open_win(M.side_buf, false, { split = 'left', win = main, width = 26 })
-  for k, v in pairs({ number = false, relativenumber = false, signcolumn = 'no', winfixwidth = true, cursorline = false, wrap = false }) do
+  M.side_win = api.nvim_open_win(M.side_buf, false, { split = 'left', win = main, width = sidebar.width })
+  for k, v in pairs({ number = false, relativenumber = false, signcolumn = 'no', winfixwidth = true, cursorline = false, wrap = false, list = false }) do
     vim.wo[M.side_win][k] = v
   end
   M.render()
 end
 
-local spin = 0
 function M.render()
-  if not M.sidebar_open() then return end
-  spin = spin + 1
-  local lines = { ' SESSIONS', '' }
-  for i, s in ipairs(M.list) do
-    local st = s.status == 'busy' and SPIN[spin % #SPIN + 1] or s.status == 'waiting' and '!' or s.status == 'exited' and '×' or '·'
-    lines[#lines + 1] = string.format('%s%d %s %s', i == M.cur and '▌' or ' ', i, st, s.name)
-  end
-  vim.bo[M.side_buf].modifiable = true
-  api.nvim_buf_set_lines(M.side_buf, 0, -1, false, lines)
-  vim.bo[M.side_buf].modifiable = false
-  local ns = api.nvim_create_namespace('up.sidebar')
-  api.nvim_buf_clear_namespace(M.side_buf, ns, 0, -1)
-  api.nvim_buf_set_extmark(M.side_buf, ns, 0, 0, { line_hl_group = 'UpSidebarHead' })
-  if M.cur > 0 then api.nvim_buf_set_extmark(M.side_buf, ns, M.cur + 1, 0, { line_hl_group = 'UpSidebarCur' }) end
+  if M.sidebar_open() then sidebar.render(M.list, M.cur, M.side_buf) end
 end
+
+-- Re-render ~8 fps while anything animates (busy spinners, waiting blink).
+local ticker
+local function animating()
+  for _, s in ipairs(M.list) do
+    local rec = stats.sessions[s.id]
+    if not s.exited and rec and (rec.state == 'busy' or rec.state == 'waiting') then return true end
+  end
+  return false
+end
+local function tick()
+  if ticker then return end
+  ticker = require('up.anim').every(125, function()
+    M.render()
+    if not animating() then ticker = nil; return false end
+  end)
+end
+
+events.on('*', function(e)
+  if e.src == 'status' and e.kind == 'StatusLine' then return end
+  M.render()
+  if animating() then tick() end
+end)
 
 -- ---- sessions ---------------------------------------------------------------
 
@@ -76,12 +83,12 @@ end
 -- command, e.g. a fake program in tests), env }
 function M.new(opts)
   opts = opts or {}
-  local sock = telemetry.start()
   local id = uuid()
   local cwd = opts.cwd or vim.fn.getcwd()
   local cmd = opts.cmd
   if not cmd then
-    cmd = { opts.bin or 'claude', '--session-id', id, '--settings', telemetry.settings() }
+    local bin = opts.bin or 'claude'
+    cmd = { bin, '--session-id', id, '--settings', telemetry.settings(telemetry._version or nil) }
     vim.list_extend(cmd, opts.args or {})
     -- If ULTRAPROMPT itself was started from inside a Claude Code session,
     -- don't let that session's markers leak into ours (they turn off
@@ -92,25 +99,29 @@ function M.new(opts)
     end
     if #unset > 0 then cmd = vim.list_extend(vim.list_extend({ 'env' }, unset), cmd) end
   end
-  local env = vim.tbl_extend('force', { UP_SOCK = sock, UP_SESSION = id }, opts.env or {})
+  local env = vim.tbl_extend('force', telemetry.env(), { UP_SESSION = id }, opts.env or {})
   local ide = M.ide_env and M.ide_env() or nil
   if ide then env = vim.tbl_extend('keep', env, ide) end
 
   local buf = api.nvim_create_buf(true, false)
   local win = M.main_win()
   api.nvim_win_set_buf(win, buf)
-  local s = { id = id, buf = buf, cwd = cwd, status = 'idle', name = opts.name or vim.fn.fnamemodify(cwd, ':t'), events = {} }
+  local s = { id = id, buf = buf, cwd = cwd, name = opts.name or vim.fn.fnamemodify(cwd, ':t') }
   api.nvim_win_call(win, function()
     s.job = vim.fn.jobstart(cmd, {
       term = true, cwd = cwd, env = env,
       on_exit = function(_, code)
-        s.status = 'exited'
+        s.exited = true
         s.exit_code = code
+        local rec = stats.sessions[id]
+        if rec then stats.set_state(rec, 'exited') end
         M.render()
       end,
     })
   end)
   vim.b[buf].up_session = id
+  vim.b[buf].up_name = s.name
+  stats.session(id)
   table.insert(M.list, s)
   M.by_id[id] = s
   M.cur = #M.list
@@ -129,6 +140,9 @@ function M.switch(i)
   api.nvim_win_set_buf(win, s.buf)
   if api.nvim_get_current_win() ~= win then api.nvim_set_current_win(win) end
   if insert then vim.cmd.startinsert() end
+  -- looking at a finished session marks it seen
+  local rec = stats.sessions[s.id]
+  if rec and rec.state == 'done' then stats.set_state(rec, 'idle') end
   M.render()
 end
 
@@ -154,16 +168,5 @@ end
 function M.close_all()
   for _, s in ipairs(M.list) do pcall(vim.fn.jobstop, s.job) end
 end
-
--- Status from hooks.
-telemetry.on('*', function(msg, event)
-  local s = msg.session_id and M.by_id[msg.session_id]
-  if not s then return end
-  table.insert(s.events, event)
-  if event == 'UserPromptSubmit' or event == 'PreToolUse' then s.status = 'busy'
-  elseif event == 'Stop' then s.status = 'idle'
-  elseif event == 'Notification' then s.status = 'waiting' end
-  M.render()
-end)
 
 return M

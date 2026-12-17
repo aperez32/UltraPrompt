@@ -5,7 +5,13 @@ local api = vim.api
 local uv = vim.uv
 local sessions = require('up.sessions')
 local tel = require('up.telemetry')
+local bus = require('up.events')
+local stats = require('up.stats')
 vim.o.columns, vim.o.lines = 160, 50
+
+-- everything that arrives on the event bus, with the full hook payloads
+local LOG = {}
+bus.on('*', function(e) LOG[#LOG + 1] = { kind = e.kind, sid = e.sid, src = e.src, d = e.d, msg = e.raw or e.d, t = uv.hrtime() } end)
 
 -- Sandbox folder for test files (trust approved by the user for this folder).
 local root = require('up').root
@@ -16,8 +22,15 @@ for _, p in ipairs({ debug_log, sandbox .. '/poc.txt', sandbox .. '/ide.txt' }) 
 
 local function events(s, name)
   local out = {}
-  for _, e in ipairs(tel.log) do
-    if e.msg.session_id == s.id and e.event == name then out[#out + 1] = e end
+  for _, e in ipairs(LOG) do
+    if e.sid == s.id and e.kind == name then out[#out + 1] = e end
+  end
+  return out
+end
+local function kinds(s)
+  local seen, out = {}, {}
+  for _, e in ipairs(LOG) do
+    if e.sid == s.id and not seen[e.kind] then seen[e.kind] = true; out[#out + 1] = e.kind end
   end
   return out
 end
@@ -39,7 +52,7 @@ local function start(name, args)
     return #events(s, 'SessionStart') > 0 and screen(s):find('ULTRAPROMPT ▸')
   end, name .. ' to start')
   if not ok then
-    T.out('---- screen ----\n' .. screen(s):gsub('\n+$', '') .. '\n---- events: ' .. table.concat(s.events, ' ') .. ' · log ' .. #tel.log .. ' · job ' .. tostring(s.job) .. ' exit ' .. tostring(s.exit_code))
+    T.out('---- screen ----\n' .. screen(s):gsub('\n+$', '') .. '\n---- events: ' .. table.concat(kinds(s), ' ') .. ' · job ' .. tostring(s.job) .. ' exit ' .. tostring(s.exit_code))
     error(err, 0)
   end
   T.sleep(500)
@@ -55,7 +68,7 @@ local function prompt(s, text)
 end
 
 local function dump(s)
-  T.out('---- ' .. s.name .. ' screen ----\n' .. screen(s):gsub('\n+$', ''):sub(-2500) .. '\n---- events: ' .. table.concat(s.events, ' '))
+  T.out('---- ' .. s.name .. ' screen ----\n' .. screen(s):gsub('\n+$', ''):sub(-2500) .. '\n---- events: ' .. table.concat(kinds(s), ' '))
 end
 
 local function turn(s, n, ms)
@@ -88,15 +101,20 @@ T.run(function()
     assert(prompt:find('pong%.\nNothing else%.'), 'newline not in prompt: ' .. vim.inspect(prompt))
     turn(A, 1)
     T.note('Stop hook %.1fs after submit', (events(A, 'Stop')[1].t - t0) / 1e9)
+    T.eq(stats.sessions[A.id].b.prompts, 1, 'stats counted the prompt')
     T.wait(5000, function() return screen(A):lower():find('pong') end, 'reply on screen')
   end)
 
-  T.test('claude: our --settings hooks run alongside your own hooks', function()
+  T.test('claude: our HTTP hooks are accepted and run alongside your own hooks', function()
     local log = io.open(debug_log):read('*a')
-    local ours = log:find('nc %-U', 1, false)
-    local yours = log:find('agent%-toolkit')
-    for l in log:gmatch('[^\n]*SessionStart[^\n]*') do T.note('%s', l:sub(1, 160)) end
-    assert(ours and yours, 'debug log shows ours=' .. tostring(ours ~= nil) .. ' yours=' .. tostring(yours ~= nil))
+    local bad = {}
+    for l in log:gmatch('[^\n]+') do
+      if (l:find('[Ii]nvalid') or l:find('[Ss]chema')) and (l:find('hook') or l:find('setting')) then bad[#bad + 1] = l:sub(1, 200) end
+    end
+    if #bad > 0 then T.note('debug log: %s', table.concat(bad, ' | ')) end
+    T.eq(#bad, 0, 'settings/hook errors in the debug log')
+    assert(#events(A, 'SessionStart') > 0, 'our SessionStart hook did not arrive')
+    assert(log:find('agent%-toolkit'), 'your own SessionStart hook did not run')
   end)
 
   T.test('claude: status line requests reach us and our reply is shown inside Claude', function()
@@ -113,18 +131,42 @@ T.run(function()
     prompt(A, 'Create a file named poc.txt containing exactly three lines: a, b, c. Do nothing else.')
     turn(A, 2, 60000)
     local writes = vim.tbl_filter(function(e) return e.msg.tool_name == 'Write' end, events(A, 'PostToolUse'))
-    if #writes == 0 then
-      for _, e in ipairs(events(A, 'PostToolUse')) do
-        T.note('PostToolUse %s input=%s response=%s', e.msg.tool_name, vim.inspect(e.msg.tool_input):sub(1, 200), vim.inspect(e.msg.tool_response):sub(1, 300))
-      end
-      error('no Write PostToolUse')
-    end
+    assert(#writes > 0, 'no Write PostToolUse; saw ' .. table.concat(kinds(A), ' '))
     local d = tel.diff_size(writes[1].msg)
-    T.note('Write diff: %s; tool_response keys: %s', vim.inspect(d), table.concat(vim.tbl_keys(writes[1].msg.tool_response or {}), ', '))
-    assert(d and d.added == 3, 'expected +3')
-    local pre = events(A, 'PreToolUse')
-    T.note('events so far: %s', table.concat(A.events, ' '))
-    assert(#pre > 0, 'no PreToolUse')
+    assert(d and d.added == 3, 'expected +3, got ' .. vim.inspect(d))
+    T.eq(stats.sessions[A.id].b.added, 3, 'stats lines added')
+    T.eq(stats.sessions[A.id].b.files, 1, 'stats files touched')
+    assert(#events(A, 'PreToolUse') > 0, 'no PreToolUse')
+  end)
+
+  T.test('claude: permission prompt is tracked (wait time), and a failing command too', function()
+    prompt(A, 'Run exactly this shell command and nothing else: touch /definitely/not/here/ultraprompt.txt')
+    local ok, err = pcall(T.wait, 60000, function() return #events(A, 'PermissionRequest') > 0 end, 'PermissionRequest')
+    if not ok then dump(A); error(err, 0) end
+    T.eq(stats.sessions[A.id].state, 'waiting', 'card shows NEEDS YOU')
+    T.wait(15000, function() return screen(A):find('Do you want to proceed') end, 'permission dialog on screen')
+    T.sleep(700)
+    sessions.send_keys(A, '<CR>') -- 1. Yes
+    turn(A, 3, 60000)
+    local b = stats.sessions[A.id].b
+    T.eq(b.perm_asks, 1, 'asks')
+    assert(b.perm_wait_ms > 300, 'wait time ' .. b.perm_wait_ms)
+    local fails = events(A, 'PostToolUseFailure')
+    T.note('permission wait %.1fs; failures seen: %d; PermissionDenied: %d', b.perm_wait_ms / 1000, #fails, #events(A, 'PermissionDenied'))
+    if #fails > 0 then T.note('failure payload keys: %s', table.concat(vim.tbl_keys(fails[1].msg), ', ')) end
+    assert(#fails > 0 and b.tool_fail >= 1, 'failing command not counted as a failure')
+  end)
+
+  T.test('claude: OpenTelemetry delivers API requests, tokens and cost', function()
+    local ok, err = pcall(T.wait, 15000, function()
+      local b = stats.sessions[A.id].b
+      return b.api > 0 and b.cost > 0 and #events(A, 'claude_code.token.usage') > 0
+    end, 'otel api_request + token metric')
+    local b = stats.sessions[A.id].b
+    T.note('api requests %d · $%.4f · tokens in %d out %d cache read %d · avg ttft %dms', b.api, b.cost, b.tok_in, b.tok_out, b.tok_cache_read, b.ttft_ms / math.max(1, b.api))
+    T.note('event kinds seen: %s', table.concat(kinds(A), ' '))
+    if not ok then error(err, 0) end
+    assert(stats.sessions[A.id].ctx, 'context window % from the status line')
   end)
 
   T.test('claudecode.nvim: several Claude sessions connect to one IDE server', function()

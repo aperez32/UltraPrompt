@@ -1,101 +1,146 @@
--- Telemetry from Claude Code hooks.
+-- Telemetry sources for Claude Code sessions, all into the event bus.
 --
--- Neovim listens on a unix socket. Each Claude process is launched with
--- `--settings` adding hooks whose command is `nc -U $UP_SOCK`: the hook's JSON
--- (stdin) goes straight to us. Claude's status line command uses the same
--- socket, and whatever we reply is shown as Claude's status line.
+--   hooks   HTTP hooks (`--settings`) POST every event to our local server.
+--           Answered with an empty 200 = no decision, so they never change
+--           Claude's behavior. Left out on purpose: WorktreeCreate/Remove (a
+--           hook *replaces* git worktree handling), MessageDisplay (Claude
+--           waits on it before showing text), Elicitation*, ConfigChange,
+--           UserPromptExpansion, PreSkillShellCommand, PreModelSwitch.
+--   otel    Claude Code's OpenTelemetry (env for our sessions only) exports
+--           metrics and events as OTLP/HTTP JSON to the same server.
+--   status  the status-line command posts its JSON (context window, cost,
+--           rate limits) and shows whatever we answer.
 
-local uv = vim.uv
-local M = { handlers = {}, log = {}, sock = nil }
+local server = require('up.server')
+local otlp = require('up.otlp')
+local events = require('up.events')
+local M = {}
 
-M.EVENTS = { 'SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop', 'SubagentStop', 'Notification', 'SessionEnd' }
-local TOOL_EVENTS = { PreToolUse = true, PostToolUse = true }
+M.EVENTS = {
+  'SessionStart', 'Setup', 'InstructionsLoaded', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest',
+  'PostToolUse', 'PostToolUseFailure', 'PostToolBatch', 'PermissionDenied', 'Notification',
+  'SubagentStart', 'SubagentStop', 'TaskCreated', 'TaskCompleted', 'Stop', 'StopFailure',
+  'TeammateIdle', 'CwdChanged', 'FileChanged', 'DirectoryAdded', 'PreCompact', 'PostCompact',
+  'PostModelSwitch', 'SessionEnd',
+}
+-- events that need a newer Claude Code than some installs have
+M.SINCE = { Interrupt = '2.1.335' }
+local TOOL_EVENTS = { PreToolUse = true, PostToolUse = true, PostToolUseFailure = true, PermissionRequest = true, PermissionDenied = true }
+-- Events that only accept command hooks: post with curl in the background
+-- (async, output discarded, so nothing reaches Claude's context).
+local COMMAND_ONLY = { SessionStart = true, Setup = true }
 
--- Register fn(msg) for an event name ('*' for all, 'StatusLine' for status
--- line requests; a StatusLine handler may return the status text).
-function M.on(event, fn)
-  M.handlers[event] = M.handlers[event] or {}
-  table.insert(M.handlers[event], fn)
+-- JSON with `null` as nil (vim.NIL is truthy and not a number)
+local function decode(body) return vim.json.decode(body, { luanil = { object = true, array = true } }) end
+
+-- StatusLine handler (msg) -> text shown in Claude's status line
+M.status_text = function() return '' end
+
+local function vcmp(a, b)
+  local x, y = vim.split(a, '.', { plain = true }), vim.split(b, '.', { plain = true })
+  for i = 1, 3 do
+    local p, q = tonumber(x[i]) or 0, tonumber(y[i]) or 0
+    if p ~= q then return p < q and -1 or 1 end
+  end
+  return 0
 end
 
-function M.dispatch(msg)
-  local event = msg.hook_event_name or 'StatusLine'
-  local entry = { t = uv.hrtime(), event = event, msg = msg }
-  table.insert(M.log, entry)
-  if #M.log > 500 then table.remove(M.log, 1) end
-  local reply
-  for _, key in ipairs({ event, '*' }) do
-    for _, fn in ipairs(M.handlers[key] or {}) do
-      local ok, r = pcall(fn, msg, event)
-      if ok and r ~= nil and reply == nil then reply = r end
-      if not ok then vim.notify('ultraprompt telemetry handler: ' .. tostring(r), vim.log.levels.WARN) end
-    end
+-- Installed Claude Code version (probed once, with a timeout).
+function M.claude_version(bin)
+  if M._version == nil then
+    local ok, res = pcall(function() return vim.system({ bin or 'claude', '--version' }, { text = true }):wait(5000) end)
+    M._version = ok and res and res.stdout and res.stdout:match('(%d+%.%d+%.%d+)') or false
   end
-  return reply
+  return M._version or nil
+end
+
+function M.event_list(version)
+  local list = vim.list_extend({}, M.EVENTS)
+  for ev, since in pairs(M.SINCE) do
+    if version and vcmp(version, since) >= 0 then list[#list + 1] = ev end
+  end
+  return list
 end
 
 function M.start()
-  if M.server then return M.sock end
-  M.sock = vim.fn.stdpath('run') .. '/ultraprompt-' .. vim.fn.getpid() .. '.sock'
-  os.remove(M.sock)
-  local server = uv.new_pipe(false)
-  assert(server:bind(M.sock))
-  server:listen(64, function(err)
-    if err then return end
-    local client = uv.new_pipe(false)
-    server:accept(client)
-    local buf, done = '', false
-    local function finish(msg)
-      done = true
-      client:read_stop()
-      vim.schedule(function()
-        local reply = M.dispatch(msg)
-        if reply and not client:is_closing() then
-          client:write(tostring(reply), function() if not client:is_closing() then client:close() end end)
-        elseif not client:is_closing() then
-          client:close()
-        end
-      end)
-    end
-    client:read_start(function(rerr, chunk)
-      if done then return end
-      if rerr or not chunk then
-        local ok, msg = pcall(vim.json.decode, buf)
-        if ok and type(msg) == 'table' then return finish(msg) end
-        if not client:is_closing() then client:close() end
-        return
+  if M.started then return server.port end
+  server.start()
+  server.route('/hook', {
+    handler = function(body)
+      local p = decode(body)
+      events.emit({ src = 'hook', sid = p.session_id, kind = p.hook_event_name or 'unknown', d = events.slim_hook(p), raw = p })
+    end,
+  })
+  server.route('/status', {
+    reply = true,
+    handler = function(body)
+      local p = decode(body)
+      events.emit({ src = 'status', sid = p.session_id, kind = 'StatusLine', d = p })
+      return M.status_text(p)
+    end,
+  })
+  server.route('/v1/logs', {
+    ack = '{}',
+    handler = function(body)
+      for _, rec in ipairs(otlp.logs(decode(body))) do
+        events.emit({ src = 'otel', sid = rec.attrs['session.id'] or rec.resource['session.id'], kind = rec.name, d = events.slim_otel(rec.attrs), raw = rec.attrs })
       end
-      buf = buf .. chunk
-      -- Each payload is one JSON object; handle it as soon as it parses.
-      local ok, msg = pcall(vim.json.decode, buf)
-      if ok and type(msg) == 'table' then finish(msg) end
-    end)
-  end)
-  M.server = server
-  vim.api.nvim_create_autocmd('VimLeavePre', { callback = function() os.remove(M.sock) end })
-  return M.sock
+    end,
+  })
+  server.route('/v1/metrics', {
+    ack = '{}',
+    handler = function(body)
+      for _, pt in ipairs(otlp.metrics(decode(body))) do
+        local d = vim.tbl_extend('force', events.slim_otel(pt.attrs), { value = pt.value })
+        events.emit({ src = 'metric', sid = pt.attrs['session.id'] or pt.resource['session.id'], kind = pt.name, d = d })
+      end
+    end,
+  })
+  server.route('/v1/traces', { ack = '{}', handler = function() end })
+  M.started = true
+  return server.port
 end
 
-local HOOK_CMD = 'nc -U -w 3 "$UP_SOCK" >/dev/null 2>&1 || true'
-local STATUS_CMD = 'nc -U -w 3 "$UP_SOCK" 2>/dev/null || true'
-
 -- JSON for `claude --settings`.
-function M.settings()
+function M.settings(version)
+  M.start()
   local hooks = {}
-  for _, ev in ipairs(M.EVENTS) do
-    local entry = { hooks = { { type = 'command', command = HOOK_CMD, timeout = 5 } } }
+  local post = string.format(
+    [[curl -s --max-time 3 -H "x-up-token: $UP_TOKEN" --data-binary @- %s >/dev/null 2>&1 || true]], server.url('/hook'))
+  for _, ev in ipairs(M.event_list(version)) do
+    local hook = COMMAND_ONLY[ev] and { type = 'command', command = post, async = true, timeout = 5 } or {
+      type = 'http', url = server.url('/hook'), timeout = 3,
+      headers = { ['x-up-token'] = '$UP_TOKEN' }, allowedEnvVars = { 'UP_TOKEN' },
+    }
+    local entry = { hooks = { hook } }
     if TOOL_EVENTS[ev] then entry.matcher = '*' end
     hooks[ev] = { entry }
   end
-  return vim.json.encode({
-    hooks = hooks,
-    statusLine = { type = 'command', command = STATUS_CMD, padding = 0 },
-  })
+  local status = string.format(
+    [[curl -s --max-time 2 -H "x-up-token: $UP_TOKEN" --data-binary @- %s 2>/dev/null || true]], server.url('/status'))
+  return vim.json.encode({ hooks = hooks, statusLine = { type = 'command', command = status, padding = 0 } })
+end
+
+-- Environment for a session we launch: the token, plus OpenTelemetry pointed
+-- at our server (only this process tree; the user's own setup is untouched).
+function M.env()
+  M.start()
+  return {
+    UP_TOKEN = server.token,
+    CLAUDE_CODE_ENABLE_TELEMETRY = '1',
+    OTEL_METRICS_EXPORTER = 'otlp',
+    OTEL_LOGS_EXPORTER = 'otlp',
+    OTEL_EXPORTER_OTLP_PROTOCOL = 'http/json',
+    OTEL_EXPORTER_OTLP_ENDPOINT = server.url(''),
+    OTEL_EXPORTER_OTLP_HEADERS = 'x-up-token=' .. server.token,
+    OTEL_METRIC_EXPORT_INTERVAL = '2000',
+    OTEL_LOGS_EXPORT_INTERVAL = '1000',
+  }
 end
 
 -- Lines added/removed from a PostToolUse payload (Edit/Write/MultiEdit).
-function M.diff_size(msg)
-  local res = msg.tool_response
+function M.diff_size(p)
+  local res = p.tool_response
   if type(res) ~= 'table' then return nil end
   local added, removed = 0, 0
   if type(res.structuredPatch) == 'table' and #res.structuredPatch > 0 then

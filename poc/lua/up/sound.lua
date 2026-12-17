@@ -99,6 +99,48 @@ M.effects = {
       return ((math.random() * 2 - 1) * 0.5 + sine(ph) * 0.6) * (1 - p) ^ 3
     end)
   end,
+  -- slot machine
+  lever = function()
+    local ph = 0
+    return synth(0.18, function(_, p)
+      ph = ph + (180 - 120 * p) / RATE
+      return (square(ph) * 0.3 + (math.random() * 2 - 1) * 0.25 * (1 - p)) * (1 - p) ^ 2
+    end)
+  end,
+  spin = function() -- a train of reel clicks
+    return synth(1.8, function(t, p)
+      local c = (t * 26) % 1
+      return (c < 0.08 and (math.random() * 2 - 1) * 0.35 or 0) * (1 - p * 0.3)
+    end)
+  end,
+  stop = function()
+    local ph = 0
+    return synth(0.09, function(_, p)
+      ph = ph + 140 / RATE
+      return (sine(ph) * 0.6 + (math.random() * 2 - 1) * 0.3) * (1 - p) ^ 3
+    end)
+  end,
+  tension = function() return sweep(1.1, 220, 1100, saw, 0.18) end,
+  win = function() return seq({ { 523, 0.08 }, { 659, 0.08 }, { 784, 0.08 }, { 1047, 0.08 }, { 784, 0.08 }, { 1047, 0.3 } }, square, 0.22) end,
+  jackpot = function()
+    local notes = {}
+    for i = 1, 14 do notes[#notes + 1] = { i % 2 == 0 and 1568 or 2093, 0.07 } end
+    notes[#notes + 1] = { 2637, 0.5 }
+    return seq(notes, square, 0.2)
+  end,
+  womp = function()
+    local ph = 0
+    return synth(0.9, function(t, p)
+      local f = p < 0.45 and 233 - 20 * (p / 0.45) or 196 - 40 * ((p - 0.45) / 0.55)
+      ph = ph + f / RATE
+      local gap = (p > 0.42 and p < 0.48) and 0 or 1
+      return saw(ph) * 0.28 * gap * (0.7 + 0.3 * sine(t * 6))
+    end)
+  end,
+  thud = function()
+    local ph = 0
+    return synth(0.15, function(_, p) ph = ph + 70 / RATE; return sine(ph) * 0.35 * (1 - p) ^ 2 end)
+  end,
 }
 
 function M.path(name)

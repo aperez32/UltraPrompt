@@ -10,40 +10,54 @@ function M.setup(opts)
   vim.o.laststatus = 3
   vim.o.showmode = false
   vim.o.shortmess = vim.o.shortmess .. 'I'
+  vim.o.statusline = [[ ULTRAPROMPT ▸ %{get(b:, 'up_name', expand('%:t'))}%=Alt-j/k switch · Alt-s stats · Ctrl-\ Ctrl-n normal mode ]]
 
   local sessions = require('up.sessions')
   local telemetry = require('up.telemetry')
+  local events = require('up.events')
+  local stats = require('up.stats')
+  require('up.reaper').setup()
   telemetry.start()
+  stats.setup()
+  require('up.alerts').setup()
+  -- which hook events the installed Claude Code supports (probed in the background)
+  pcall(vim.system, { 'claude', '--version' }, { text = true }, function(r)
+    telemetry._version = r and r.stdout and r.stdout:match('(%d+%.%d+%.%d+)') or false
+  end)
 
   if opts.claudecode ~= false then M.setup_claudecode() end
 
   -- keys: Neovim's terminal model. In terminal mode every key goes to Claude
-  -- except <C-\>; <C-\><C-n> is normal mode. Alt-j/k switch from anywhere.
+  -- except <C-\>; <C-\><C-n> is normal mode. Alt keys work from anywhere.
   local map = vim.keymap.set
   map({ 'n', 't' }, '<A-j>', sessions.next, { desc = 'next session' })
   map({ 'n', 't' }, '<A-k>', sessions.prev, { desc = 'prev session' })
+  for i = 1, 9 do map({ 'n', 't' }, '<A-' .. i .. '>', function() sessions.switch(i) end, { desc = 'session ' .. i }) end
+  map({ 'n', 't' }, '<A-s>', function() require('up.dashboard').toggle() end, { desc = 'telemetry dashboard' })
   map('n', 'gt', sessions.next)
   map('n', 'gT', sessions.prev)
   map('n', '<CR>', 'i')
 
-  -- live effects from telemetry
-  telemetry.on('UserPromptSubmit', function()
+  -- live effects from telemetry (the game layer will take these over)
+  events.on('UserPromptSubmit', function()
     require('up.sound').play('blip')
     require('up.flash').pulse({ duration = 400 })
+    require('up.slots').maybe()
   end)
-  telemetry.on('PostToolUse', function(msg)
-    local d = telemetry.diff_size(msg)
-    if d and d.added + d.removed > 0 then
-      require('up.sound').play('coin')
-      require('up.banner').show(string.format('+%d -%d', d.added, d.removed), { ms = 900, sub = msg.tool_name })
+  events.on('up.tool', function(e)
+    local d = e.d.diff
+    if d and d.added + d.removed >= 20 then
+      require('up.banner').show(string.format('+%d -%d', d.added, d.removed), { ms = 900, sub = e.d.name })
     end
   end)
-  telemetry.on('Stop', function() require('up.sound').play('combo') end)
-  telemetry.on('Notification', function() require('up.sound').play('alarm') end)
-  telemetry.on('StatusLine', function(msg)
-    local cost = msg.cost and msg.cost.total_cost_usd or 0
-    return string.format('ULTRAPROMPT ▸ $%.4f ▸ %d prompts', cost, #vim.tbl_filter(function(e) return e.event == 'UserPromptSubmit' end, telemetry.log))
-  end)
+
+  -- what Claude shows in its own status line
+  telemetry.status_text = function(p)
+    local rec = stats.sessions[p.session_id]
+    local b = rec and rec.b or stats.bucket()
+    local t = stats.today()
+    return string.format('ULTRAPROMPT ▸ %d tools ✗%d · +%d −%d · today %d prompts $%.2f', b.tools, b.tool_fail, b.added, b.removed, t.prompts, t.cost)
+  end
 
   local cmd = vim.api.nvim_create_user_command
   cmd('UpClaude', function(a) sessions.open_sidebar(); sessions.new({ cwd = a.args ~= '' and vim.fn.expand(a.args) or nil }) end, { nargs = '?', complete = 'dir' })
@@ -53,7 +67,11 @@ function M.setup(opts)
   cmd('UpRoll', function(a) require('up.wingman').roll({ line = a.args ~= '' and a.args or nil }) end, { nargs = '?' })
   cmd('UpFlash',function() require('up.flash').pulse({ duration = 1500 }); require('up.flash').strobe(nil, 6) end, {})
   cmd('UpSound', function(a) require('up.sound').play(a.args ~= '' and a.args or 'combo') end, { nargs = '?', complete = function() return vim.tbl_keys(require('up.sound').effects) end })
-  cmd('UpDemo', function() M.demo() end, {})
+  cmd('UpDemo', function() require('up.demo').run() end, {})
+  cmd('UpSlots', function(a) require('up.slots').pull({ outcome = a.args ~= '' and a.args or nil }) end,
+    { nargs = '?', complete = function() return { 'jackpot', 'triple', 'pair', 'near', 'loss' } end })
+  cmd('UpStats', function() require('up.dashboard').toggle() end, {})
+  cmd('UpFake', function(a) sessions.open_sidebar(); require('up.demo').fake({ name = a.args ~= '' and a.args or 'fake' }) end, { nargs = '?' })
 end
 
 -- claudecode.nvim provides the IDE side (diffs, selection, @-mentions). We
@@ -68,19 +86,6 @@ function M.setup_claudecode()
     if not st.running or not st.port then return nil end
     return { ENABLE_IDE_INTEGRATION = 'true', FORCE_CODE_TERMINAL = 'true', CLAUDE_CODE_SSE_PORT = tostring(st.port) }
   end
-end
-
--- Everything at once.
-function M.demo()
-  local anim = require('up.anim')
-  require('up.flash').pulse({ duration = 2500 })
-  require('up.banner').show('KILL STREAK', { sub = '5 PROMPTS · x3 MULTIPLIER', sound = 'streak', ms = 2200 })
-  anim.after(600, function() require('up.flash').strobe(nil, 5) end)
-  anim.after(2400, function() require('up.wingman').roll() end)
-  anim.after(4600, function()
-    M.donut = M.donut or require('up.programs').donut({ row = 2, col = 2 })
-    require('up.head').speak('Look at you, hacker. Five prompts and you think you are a god.')
-  end)
 end
 
 return M

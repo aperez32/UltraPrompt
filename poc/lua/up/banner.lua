@@ -84,4 +84,57 @@ function M.show(text, opts)
   return h
 end
 
+
+-- ---- toasts: small stacked notices, bottom right ------------------------------
+
+local toasts = {}
+local TOAST_HL = {
+  done = { fg = '#3dff8f', bg = '#06140c' }, alert = { fg = '#ff3b5c', bg = '#1a0508' },
+  info = { fg = '#22d3d0', bg = '#041416' }, warn = { fg = '#ffb000', bg = '#1a1200' },
+}
+for k, v in pairs(TOAST_HL) do
+  api.nvim_set_hl(0, 'UpToast' .. k, { fg = v.fg, bg = v.bg, bold = true })
+end
+
+local function restack()
+  local row = vim.o.lines - 4
+  for i = #toasts, 1, -1 do
+    local t = toasts[i]
+    if api.nvim_win_is_valid(t.win) then
+      api.nvim_win_set_config(t.win, { relative = 'editor', row = row - 2, col = vim.o.columns - t.w - 3 })
+      row = row - 3
+    end
+  end
+end
+
+-- opts: { kind = 'done'|'alert'|'info'|'warn', ms = 4000 }
+function M.toast(text, opts)
+  opts = opts or {}
+  local kind = opts.kind or 'info'
+  local w = math.min(vim.o.columns - 6, vim.fn.strdisplaywidth(text) + 2)
+  local buf = api.nvim_create_buf(false, true)
+  api.nvim_buf_set_lines(buf, 0, -1, false, { ' ' .. text })
+  local win = api.nvim_open_win(buf, false, {
+    relative = 'editor', row = vim.o.lines - 6, col = vim.o.columns - w - 3, width = w, height = 1,
+    style = 'minimal', border = 'rounded', zindex = 260, focusable = false, noautocmd = true,
+  })
+  vim.wo[win].winhighlight = 'NormalFloat:UpToast' .. kind .. ',FloatBorder:UpToast' .. kind
+  local t = { win = win, buf = buf, w = w, text = text, kind = kind }
+  table.insert(toasts, t)
+  while #toasts > 5 do
+    local old = table.remove(toasts, 1)
+    anim.close_win(old.win)
+  end
+  restack()
+  anim.after(opts.ms or 4000, function()
+    for i, x in ipairs(toasts) do if x == t then table.remove(toasts, i) break end end
+    anim.close_win(win)
+    if api.nvim_buf_is_valid(buf) then pcall(api.nvim_buf_delete, buf, { force = true }) end
+    restack()
+  end)
+  return t
+end
+
+function M.toasts() return toasts end
+
 return M

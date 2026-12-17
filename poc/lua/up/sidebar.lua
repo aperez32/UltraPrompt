@@ -1,0 +1,154 @@
+-- Left sidebar: one live card per session.
+--
+--   ╭ 1 alpha ──────── ⠹ 0:42 ╮   state: spinner+turn time / NEEDS YOU / DONE
+--   │ ✎ Edit app.js    +12 −3 │   what it is doing right now (or did last)
+--   │ 14 tools ✗1 · +88 −20   │   counters for this session
+--   │ $0.042 · ctx ███░░ 41%  │   cost and context window
+--   ╰─────────────────────────╯
+--
+-- Border color follows state; busy cards pulse, waiting cards blink.
+
+local stats = require('up.stats')
+local api = vim.api
+local uv = vim.uv
+local M = { width = 34 }
+
+local ns = api.nvim_create_namespace('up.sidebar')
+local SPIN = { '⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏' }
+local ICON = { Edit = '✎', MultiEdit = '✎', Write = '✚', NotebookEdit = '✎', Read = '◉', Bash = '$', Grep = '⌕',
+  Glob = '⌕', WebFetch = '⇣', WebSearch = '⌕', Task = '◆', Agent = '◆', TodoWrite = '☐' }
+
+local function define_hl()
+  local set = function(n, o) api.nvim_set_hl(0, n, o) end
+  set('UpCardIdle', { fg = '#3a4556' })
+  set('UpCardBusyA', { fg = '#22d3d0' })
+  set('UpCardBusyB', { fg = '#127a80' })
+  set('UpCardWaitA', { fg = '#ff3b5c', bold = true })
+  set('UpCardWaitB', { fg = '#5c1020' })
+  set('UpCardDone', { fg = '#3dff8f', bold = true })
+  set('UpCardError', { fg = '#ff3b5c' })
+  set('UpCardExit', { fg = '#555555' })
+  set('UpCardTitle', { fg = '#e8eef5', bold = true })
+  set('UpCardTitleCur', { fg = '#000000', bg = '#ffb000', bold = true })
+  set('UpCardText', { fg = '#a9b6c8' })
+  set('UpCardDim', { fg = '#5b6676' })
+  set('UpCardAdd', { fg = '#3dff8f' })
+  set('UpCardDel', { fg = '#ff5c7a' })
+  set('UpCardFail', { fg = '#ff5c7a', bold = true })
+  set('UpCardCost', { fg = '#ffd27a' })
+  set('UpSidebarHead', { fg = '#000000', bg = '#22d3d0', bold = true })
+end
+define_hl()
+api.nvim_create_autocmd('ColorScheme', { callback = define_hl })
+
+local function dw(s) return vim.fn.strdisplaywidth(s) end
+local function fit(s, w)
+  if dw(s) <= w then return s .. string.rep(' ', w - dw(s)) end
+  return vim.fn.strcharpart(s, 0, math.max(0, w - 1)) .. '…'
+end
+local function clock(ms)
+  local s = math.floor((ms or 0) / 1000)
+  if s < 60 then return string.format('%ds', s) end
+  return string.format('%d:%02d', math.floor(s / 60), s % 60)
+end
+local function money(c) return c < 1 and string.format('$%.3f', c) or string.format('$%.2f', c) end
+local function bar(pct, w)
+  local n = math.floor((pct or 0) / 100 * w + 0.5)
+  return string.rep('█', n) .. string.rep('░', w - n)
+end
+
+-- Build one card: returns lines and highlight spans { row, col_start, col_end, hl }.
+local function card(i, sess, rec, current, frame)
+  local W = M.width - 2 -- inside the borders
+  local state = rec and rec.state or 'idle'
+  if sess.exited then state = 'exited' end
+  local blink = frame % 6 < 3
+  local border = ({
+    idle = 'UpCardIdle', done = 'UpCardDone', error = 'UpCardError', exited = 'UpCardExit',
+    busy = blink and 'UpCardBusyA' or 'UpCardBusyB', waiting = blink and 'UpCardWaitA' or 'UpCardWaitB',
+  })[state] or 'UpCardIdle'
+
+  local now = uv.now()
+  local tag
+  if state == 'busy' then tag = SPIN[frame % #SPIN + 1] .. ' ' .. clock(now - ((rec.turn and rec.turn.start) or now))
+  elseif state == 'waiting' then tag = blink and '‼ NEEDS YOU' or '  NEEDS YOU'
+  elseif state == 'done' then tag = '✓ DONE'
+  elseif state == 'error' then tag = '✗ ERROR'
+  elseif state == 'exited' then tag = '× exited'
+  else tag = 'idle' end
+
+  local title = string.format(' %d %s ', i, sess.name)
+  local tagw = dw(tag) + 2
+  local maxw = math.max(4, W - tagw - 1)
+  if dw(title) > maxw then title = vim.fn.strcharpart(title, 0, maxw - 2) .. '… ' end
+  local top = '╭' .. title .. string.rep('─', W - dw(title) - tagw) .. ' ' .. tag .. ' ╮'
+
+  local b = rec and rec.b or stats.bucket()
+  local act
+  if rec and rec.tool then
+    act = (ICON[rec.tool.name] or '•') .. ' ' .. rec.tool.name .. ' ' .. rec.tool.summary
+    act = fit(act, W - 7) .. string.format('%6s', clock(now - rec.tool.start))
+  elseif state == 'waiting' then
+    act = '? wants ' .. (rec.waiting_for or 'your input')
+  elseif rec and rec.last then
+    local l = rec.last
+    local d = l.diff and string.format('+%d −%d', l.diff.added, l.diff.removed) or (l.ok and '✓' or '✗')
+    act = fit((ICON[l.name] or '•') .. ' ' .. l.name .. ' ' .. l.summary, W - dw(d) - 2) .. ' ' .. d
+  else
+    act = sess.exited and 'process exited' or '…'
+  end
+  local l2 = fit(' ' .. act, W)
+
+  local counts = string.format(' %d tools', b.tools)
+  local fails = b.tool_fail > 0 and string.format(' ✗%d', b.tool_fail) or ''
+  local diff = string.format(' · +%d −%d', b.added, b.removed)
+  local l3 = fit(counts .. fails .. diff, W)
+
+  local ctx = rec and rec.ctx
+  local l4 = ' ' .. money(b.cost)
+  if ctx then l4 = l4 .. ' · ctx ' .. bar(ctx, 6) .. string.format(' %d%%', math.floor(ctx + 0.5)) end
+  if rec and (rec.subagents_live or 0) > 0 then l4 = l4 .. ' · ◆' .. rec.subagents_live end
+  l4 = fit(l4, W)
+
+  local lines = { top, '│' .. l2 .. '│', '│' .. l3 .. '│', '│' .. l4 .. '│', '╰' .. string.rep('─', W) .. '╯' }
+  local hl = {}
+  for r = 1, #lines do hl[#hl + 1] = { r, 0, #lines[r], border } end
+  -- inner text colors (byte offsets: borders are 3 bytes)
+  local function span(r, from, text, group)
+    local s = lines[r]:find(text, from, true)
+    if s then hl[#hl + 1] = { r, s - 1, s - 1 + #text, group } end
+  end
+  hl[#hl + 1] = { 1, 3, 3 + #title, current and 'UpCardTitleCur' or 'UpCardTitle' }
+  for r = 2, 4 do hl[#hl + 1] = { r, 3, #lines[r] - 3, 'UpCardText' } end
+  span(3, 1, diff:sub(4), 'UpCardDim')
+  if fails ~= '' then span(3, 1, fails:sub(2), 'UpCardFail') end
+  span(4, 1, money(b.cost), 'UpCardCost')
+  if rec and rec.last and rec.last.diff and not rec.tool then
+    local add = '+' .. rec.last.diff.added
+    span(2, 4, add, 'UpCardAdd')
+    span(2, 4, '−' .. rec.last.diff.removed, 'UpCardDel')
+  end
+  return lines, hl
+end
+
+function M.render(list, cur, buf)
+  if not buf or not api.nvim_buf_is_valid(buf) then return end
+  M.frame = (M.frame or 0) + 1
+  local lines = { fit(' SESSIONS', M.width), '' }
+  local hls = { { 1, 0, #lines[1], 'UpSidebarHead' } }
+  for i, sess in ipairs(list) do
+    local cl, ch = card(i, sess, stats.sessions[sess.id], i == cur, M.frame)
+    local base = #lines
+    for _, l in ipairs(cl) do lines[#lines + 1] = l end
+    for _, h in ipairs(ch) do hls[#hls + 1] = { base + h[1], h[2], h[3], h[4] } end
+  end
+  vim.bo[buf].modifiable = true
+  api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  vim.bo[buf].modifiable = false
+  api.nvim_buf_clear_namespace(buf, ns, 0, -1)
+  for _, h in ipairs(hls) do
+    pcall(api.nvim_buf_set_extmark, buf, ns, h[1] - 1, h[2], { end_col = h[3], hl_group = h[4], priority = h[4]:find('Card[BIWDE]') and 100 or 200 })
+  end
+end
+
+return M

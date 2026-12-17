@@ -161,24 +161,204 @@ T.test('wingman: ship barrel-rolls across the screen, comm line shows', function
   T.note('%d positions, %d distinct frames', vim.tbl_count(cols), vim.tbl_count(frames))
 end)
 
-T.test('telemetry: hook JSON over the socket (nc), and a status line reply', function()
-  local tel = require('up.telemetry')
-  local sock = tel.start()
+local function post(path, body, token)
+  local server = require('up.server')
+  return T.sh(string.format([[curl -s -o /dev/null -w '%%{http_code}' -H "x-up-token: $TOK" --data-binary @- %s <<'JSON'
+%s
+JSON]], server.url(path), body), { TOK = token or server.token })
+end
+
+
+T.test('slots: every outcome lands as arranged (near miss, LDW, anticipation, credits)', function()
+  local slots = require('up.slots')
+  local b = slots.bank()
+  for _, outcome in ipairs({ 'jackpot', 'triple', 'pair', 'near', 'loss' }) do
+    local c0 = b.credits
+    local st = slots.pull({ outcome = outcome, speed = 0.15 })
+    assert(st, 'pull started')
+    T.wait(1500, function() return st.lever and st.lever > 0 end, 'lever')
+    local spun = {}
+    T.wait(3000, function() spun[table.concat(slots.payline(st))] = true; return st.phase == 'result' end, outcome .. ' to settle')
+    local line = slots.payline(st)
+    local same12, same23 = line[1] == line[2], line[2] == line[3]
+    if outcome == 'jackpot' then assert(same12 and same23 and line[1] == '7', 'jackpot ' .. table.concat(line, ' ')) end
+    if outcome == 'triple' then assert(same12 and same23 and line[1] ~= '7', 'triple') end
+    if outcome == 'pair' then assert(same12 and not same23, 'pair') end
+    if outcome == 'near' then
+      assert(line[1] == '7' and line[2] == '7' and line[3] ~= '7', 'near: two sevens on the line')
+      T.eq(slots.STRIP[(st.pos[3]) % #slots.STRIP + 1], '7', 'near: the third seven one click below')
+    end
+    if outcome == 'loss' then assert(not same12 and not same23 and line[1] ~= line[3], 'loss') end
+    T.eq(st.anticipation_possible, same12, 'third reel drags exactly when the first two match')
+    T.eq(b.credits, c0 - slots.BET + slots.PAYOUT[outcome], outcome .. ' credits')
+    assert(vim.tbl_count(spun) > 3, 'reels visibly spun')
+    T.wait(3000, function() return not slots.is_open() end, 'machine closes')
+  end
+  assert(slots.PAYOUT.pair < slots.BET, 'a "win" that pays less than the bet (LDW)')
+  -- random pulls: never more than PITY prompts without one (cooldown aside)
+  slots.COOLDOWN, slots.CHANCE = 0, 0
+  local pulled = 0
+  for _ = 1, slots.PITY do
+    local st = slots.maybe()
+    if st then pulled = pulled + 1; st.close() end
+  end
+  T.eq(pulled, 1, 'pity pull')
+  T.note('bank: %d credits, %d pulls, %d jackpots', b.credits, b.pulls, b.jackpots)
+end)
+
+T.test('telemetry: hooks arrive over HTTP; wrong token is rejected', function()
+  local events = require('up.events')
+  local telemetry = require('up.telemetry')
+  telemetry.start()
   local got
-  tel.on('UserPromptSubmit', function(msg) got = msg end)
-  tel.handlers.StatusLine = nil
-  tel.on('StatusLine', function(msg) if msg.model then return 'STATUS:' .. msg.model.display_name end end)
-  local payload = vim.json.encode({ hook_event_name = 'UserPromptSubmit', session_id = 'x', prompt = 'hello' })
+  local fn = events.on('UserPromptSubmit', function(e) got = e end)
   local t0 = uv.hrtime()
-  T.sh([[printf '%s' "$P" | nc -U -w 3 "$UP_SOCK"]], { P = payload, UP_SOCK = sock })
-  T.wait(3000, function() return got ~= nil end, 'hook delivery')
-  T.eq(got.prompt, 'hello', 'prompt')
-  T.note('hook delivered in %.1fms (includes spawning sh + nc)', (uv.hrtime() - t0) / 1e6)
-  local status = vim.json.encode({ model = { display_name = 'Haiku' }, cost = { total_cost_usd = 0.01 } })
-  local r = T.sh([[printf '%s' "$P" | nc -U -w 3 "$UP_SOCK"]], { P = status, UP_SOCK = sock })
-  T.eq(r.stdout, 'STATUS:Haiku', 'status reply')
-  local s = vim.json.decode(tel.settings())
-  T.eq(#vim.tbl_keys(s.hooks), #tel.EVENTS, 'hook events in --settings')
+  local r = post('/hook', vim.json.encode({ hook_event_name = 'UserPromptSubmit', session_id = 'tel-1', prompt = 'hello there' }))
+  T.eq(vim.trim(r.stdout), '200', 'status')
+  T.wait(2000, function() return got end, 'event')
+  T.note('hook -> event in %.1fms (includes curl startup)', (uv.hrtime() - t0) / 1e6)
+  T.eq(got.d.prompt_len, 11, 'prompt length')
+  got = nil
+  r = post('/hook', vim.json.encode({ hook_event_name = 'UserPromptSubmit', session_id = 'tel-1', prompt = 'x' }), 'wrong')
+  T.eq(vim.trim(r.stdout), '401', 'bad token status')
+  T.sleep(200)
+  assert(got == nil, 'event from a bad token got through')
+  events.off('UserPromptSubmit', fn)
+  -- settings: http hooks for every event, curl status line, and OTel env
+  local st = vim.json.decode(telemetry.settings('2.1.332'))
+  T.eq(vim.tbl_count(st.hooks), #telemetry.EVENTS, 'hook events')
+  assert(st.hooks.Interrupt == nil, 'Interrupt must be gated on 2.1.335')
+  assert(vim.json.decode(telemetry.settings('2.1.340')).hooks.Interrupt, 'Interrupt on new versions')
+  T.eq(st.hooks.PostToolUse[1].hooks[1].type, 'http', 'hook type')
+  local env = telemetry.env()
+  T.eq(env.OTEL_EXPORTER_OTLP_PROTOCOL, 'http/json', 'otel protocol')
+end)
+
+T.test('telemetry: OTLP logs and metrics are decoded (cumulative -> deltas)', function()
+  local stats = require('up.stats')
+  stats.setup()
+  local s = stats.session('otel-1')
+  local log = { resourceLogs = { { resource = { attributes = {} }, scopeLogs = { { logRecords = { {
+    attributes = {
+      { key = 'event.name', value = { stringValue = 'api_request' } },
+      { key = 'session.id', value = { stringValue = 'otel-1' } },
+      { key = 'cost_usd', value = { doubleValue = 0.0125 } },
+      { key = 'input_tokens', value = { intValue = '1200' } },
+      { key = 'output_tokens', value = { stringValue = '300' } },
+      { key = 'cache_read_tokens', value = { intValue = '5000' } },
+      { key = 'ttft_ms', value = { intValue = '850' } },
+      { key = 'model', value = { stringValue = 'claude-haiku' } },
+    } } } } } } } }
+  T.eq(vim.trim(post('/v1/logs', vim.json.encode(log)).stdout), '200', 'logs status')
+  T.wait(2000, function() return s.b.api == 1 end, 'api_request')
+  T.eq(s.b.tok_in, 1200, 'input tokens'); T.eq(s.b.tok_out, 300, 'output tokens (string attr)')
+  assert(math.abs(s.b.cost - 0.0125) < 1e-9, 'cost')
+  local function metric(v)
+    local point = { asDouble = v, attributes = { { key = 'type', value = { stringValue = 'added' } } } }
+    local m = { name = 'claude_code.lines_of_code.count', sum = { aggregationTemporality = 2, isMonotonic = true, dataPoints = { point } } }
+    local resource = { attributes = { { key = 'session.id', value = { stringValue = 'otel-1' } } } }
+    return vim.json.encode({ resourceMetrics = { { resource = resource, scopeMetrics = { { metrics = { m } } } } } })
+  end
+  post('/v1/metrics', metric(10))
+  post('/v1/metrics', metric(25))
+  T.wait(2000, function() return s.b.loc_added == 25 end, 'cumulative -> 10 + 15')
+end)
+
+
+T.test('privacy: OTel identity and prompt/response text never reach the log', function()
+  local events = require('up.events')
+  local d = events.slim_otel({ ['user.email'] = 'someone@example.com', ['user.account_uuid'] = 'u', ['user.id'] = 'i',
+    ['organization.id'] = 'o', ['anthropic.plan'] = 'p', prompt = 'secret prompt', response = 'secret reply',
+    prompt_length = 13, cost_usd = 0.01, ['session.id'] = 's' })
+  for _, k in ipairs({ 'user.email', 'user.account_uuid', 'user.id', 'organization.id', 'anthropic.plan', 'prompt', 'response' }) do
+    T.eq(d[k], nil, k)
+  end
+  T.eq(d.cost_usd, 0.01, 'cost kept')
+  T.eq(d.prompt_length, 13, 'length kept')
+  T.eq(d['session.id'], 's', 'session kept')
+end)
+
+T.test('stats: a scripted turn adds up (tools, diff, failure, tests, wait, done)', function()
+  local stats, events = require('up.stats'), require('up.events')
+  local sid = 'stats-1'
+  local today0 = stats.today().prompts
+  local function hook(kind, p) p.hook_event_name = kind; p.session_id = sid; events.emit({ src = 'hook', sid = sid, kind = kind, d = events.slim_hook(p), raw = p }) end
+  hook('UserPromptSubmit', { prompt = 'go' })
+  local s = stats.sessions[sid]
+  T.eq(s.state, 'busy', 'busy after prompt')
+  hook('PreToolUse', { tool_name = 'Edit', tool_use_id = 't1', tool_input = { file_path = '/x/a.lua' } })
+  T.eq(s.tool.name, 'Edit', 'current tool')
+  T.sleep(30)
+  hook('PostToolUse', { tool_name = 'Edit', tool_use_id = 't1', tool_input = { file_path = '/x/a.lua' },
+    tool_response = { structuredPatch = { { lines = { ' a', '-b', '+c', '+d' } } } } })
+  hook('PermissionRequest', { tool_name = 'Bash', tool_input = { command = 'npm test' } })
+  T.eq(s.state, 'waiting', 'waiting on permission')
+  T.sleep(50)
+  hook('PreToolUse', { tool_name = 'Bash', tool_use_id = 't2', tool_input = { command = 'npm test' } })
+  hook('PostToolUseFailure', { tool_name = 'Bash', tool_use_id = 't2', tool_input = { command = 'npm test' }, error = 'exit 1' })
+  hook('Stop', {})
+  T.eq(s.state, 'done', 'done')
+  local b = s.b
+  T.eq(b.prompts, 1, 'prompts'); T.eq(b.tools, 2, 'tools'); T.eq(b.tool_fail, 1, 'fails')
+  T.eq(b.added, 2, 'added'); T.eq(b.removed, 1, 'removed'); T.eq(b.files, 1, 'files')
+  T.eq(b.tests, 1, 'tests'); T.eq(b.tests_fail, 1, 'test fail'); T.eq(b.perm_asks, 1, 'asks')
+  assert(b.perm_wait_ms >= 40, 'wait time ' .. b.perm_wait_ms)
+  assert(b.by_tool.Edit.ms >= 25, 'edit duration')
+  T.eq(stats.today().prompts, today0 + 1, 'today bucket')
+  stats.save()
+  local saved = vim.json.decode(io.open(events.dir() .. '/stats.json'):read('*a'))
+  assert(saved.alltime.prompts >= 1, 'all-time persisted')
+  events.flush()
+  local log = io.open(string.format('%s/events-%s.jsonl', events.dir(), os.date('%Y-%m-%d'))):read('*a')
+  assert(log:find('"stats%-1"'), 'events logged to disk')
+  assert(not log:find('structuredPatch'), 'bulky tool output must not be logged')
+end)
+
+T.test('sidebar: live cards (busy spinner, NEEDS YOU, DONE) and finish alerts', function()
+  local sessions, stats, events, banner = require('up.sessions'), require('up.stats'), require('up.events'), require('up.banner')
+  sessions.open_sidebar()
+  local a = sessions.new({ name = 'alpha', cmd = { 'sh', '-c', 'exec cat' } })
+  local b = sessions.new({ name = 'beta', cmd = { 'sh', '-c', 'exec cat' } })
+  local function hook(sid, kind, p) p = p or {}; p.hook_event_name = kind; p.session_id = sid; events.emit({ src = 'hook', sid = sid, kind = kind, d = events.slim_hook(p), raw = p }) end
+  local function side() return table.concat(T.lines(sessions.side_buf), '\n') end
+  hook(a.id, 'UserPromptSubmit', { prompt = 'x' })
+  hook(a.id, 'PreToolUse', { tool_name = 'Bash', tool_use_id = 'q', tool_input = { command = 'make build' } })
+  hook(b.id, 'UserPromptSubmit', { prompt = 'y' })
+  hook(b.id, 'PermissionRequest', { tool_name = 'WebFetch', tool_input = {} })
+  T.sleep(300)
+  local txt = side()
+  assert(txt:find('alpha') and txt:find('beta'), 'both cards')
+  assert(txt:find('make build'), 'current tool on card')
+  assert(txt:find('NEEDS YOU'), 'waiting card')
+  assert(txt:find('wants WebFetch'), 'what it wants')
+  local frame1 = txt
+  T.sleep(300)
+  assert(side() ~= frame1, 'cards animate while busy')
+  -- beta is current; alpha finishing in the background must alert
+  local n0 = #banner.toasts()
+  hook(a.id, 'PostToolUse', { tool_name = 'Bash', tool_use_id = 'q', tool_input = { command = 'make build' } })
+  hook(a.id, 'Stop', {})
+  T.sleep(100)
+  assert(side():find('DONE'), 'done card')
+  assert(#banner.toasts() > n0 and banner.toasts()[#banner.toasts()].text:find('alpha done'), 'done toast')
+  for _, l in ipairs(T.lines(sessions.side_buf)) do T.out('       ' .. l) end
+  sessions.switch(1)
+  T.eq(stats.sessions[a.id].state, 'idle', 'viewing marks it seen')
+  vim.cmd.stopinsert()
+  sessions.close_all()
+  sessions.list, sessions.cur, sessions.by_id = {}, 0, {}
+end)
+
+T.test('dashboard: renders now / today / tools / sparklines / all time', function()
+  local dash = require('up.dashboard')
+  local text = table.concat(dash.lines(), '\n')
+  for _, want in ipairs({ 'today', 'tools today', 'last 30 minutes', 'all time', 'cache hit', 'Edit' }) do
+    assert(text:find(want, 1, true), 'missing ' .. want)
+  end
+  dash.open()
+  T.sleep(1200)
+  assert(dash.is_open(), 'opened')
+  dash.close()
 end)
 
 T.test('sessions: terminal buffers, sidebar, switching with keys', function()
@@ -195,8 +375,7 @@ T.test('sessions: terminal buffers, sidebar, switching with keys', function()
   T.wait(2000, function() return sessions.screen(a):find('typed into alpha') end, 'echo from cat')
   local side = table.concat(T.lines(sessions.side_buf), '\n')
   assert(side:find('alpha') and side:find('beta'), 'sidebar lists sessions')
-  for _, l in ipairs(T.lines(sessions.side_buf)) do T.out('       │' .. l) end
-  vim.cmd.stopinsert()
+    vim.cmd.stopinsert()
   sessions.close_all()
   sessions.list, sessions.cur = {}, 0
 end)
@@ -215,6 +394,110 @@ T.test('keys: Shift-Enter reaches a program as a distinct key (kitty protocol)',
   assert(hex:find('1b 5b 31 33 3b 32 75'), 'expected ESC [ 13 ; 2 u')
   vim.cmd.stopinsert()
   sessions.close_all()
+end)
+
+
+T.test('reaper: survivors are ended after Neovim is killed with kill -9', function()
+  local root = require('up').root
+  local state = vim.fn.tempname()
+  local n = math.random(100000, 999999)
+  -- a second Neovim runs a child that ignores HUP and TERM, then gets kill -9
+  local child = string.format("trap '' HUP TERM; exec sleep %d", n)
+  local lua = string.format('require("up.reaper").setup(); vim.cmd("enew"); vim.fn.jobstart({"sh", "-c", %q}, { term = true })', child)
+  local nv = vim.system({ 'nvim', '--headless', '--clean', '--cmd', 'set rtp^=' .. root, '-c', 'lua ' .. lua },
+    { env = { XDG_STATE_HOME = state, NVIM_APPNAME = 'up-reaper' } })
+  local rec = state .. '/up-reaper/procs/' .. nv.pid .. '.procs'
+  local function running() return vim.system({ 'pgrep', '-f', 'sleep ' .. n }):wait().code == 0 end
+  T.wait(5000, function()
+    local f = io.open(rec)
+    local txt = f and f:read('*a') or ''
+    if f then f:close() end
+    return running() and select(2, txt:gsub('\n', '')) >= 2
+  end, 'watchdog record')
+  uv.kill(nv.pid, 'sigkill')
+  T.sleep(500)
+  assert(running(), 'child should outlive kill -9 on its own (it ignores HUP)')
+  local t0 = uv.now()
+  T.wait(8000, function() return not running() end, 'watchdog to end the child')
+  T.note('child ended %.1fs after kill -9 (TERM ignored, so KILL after 2s)', (uv.now() - t0) / 1000)
+  assert(not uv.fs_stat(rec), 'record removed')
+end)
+
+T.test('reaper: startup sweep ends processes recorded by a dead instance', function()
+  local reaper = require('up.reaper')
+  local n = math.random(100000, 999999)
+  local job = vim.fn.jobstart({ 'sh', '-c', string.format("trap '' HUP TERM; exec sleep %d", n) }, { detach = true })
+  local pid = vim.fn.jobpid(job)
+  T.sleep(200)
+  local start = vim.trim(vim.system({ 'ps', '-o', 'lstart=', '-p', tostring(pid) }):wait().stdout):gsub('%s+', ' ')
+  local dead = 99999
+  while reaper.alive(dead) do dead = dead - 1 end
+  local path = reaper.dir() .. '/' .. dead .. '.procs'
+  local f = assert(io.open(path, 'w'))
+  f:write(string.format('watchdog %d\n%d|%s\n', dead, pid, start))
+  f:close()
+  local ended
+  reaper.sweep(function(count) ended = count end)
+  T.wait(8000, function() return ended ~= nil end, 'sweep')
+  T.eq(ended, 1, 'processes ended')
+  assert(not reaper.alive(pid), 'process gone')
+  assert(not uv.fs_stat(path), 'record removed')
+end)
+
+T.test('fake agent: a scripted turn goes through the real telemetry pipeline', function()
+  local demo, sessions, stats = require('up.demo'), require('up.sessions'), require('up.stats')
+  sessions.open_sidebar()
+  local s = demo.fake({ name = 'fake-infra', script = 'infra', speed = 0.05 })
+  T.wait(5000, function() return sessions.screen(s):find('fake agent') end, 'header')
+  T.wait(5000, function() return stats.sessions[s.id].ctx end, 'status line posted')
+  demo.type(s, 'bump it', nil, 5)
+  T.wait(8000, function() return stats.sessions[s.id].state == 'waiting' end, 'permission prompt (NEEDS YOU)')
+  vim.fn.chansend(s.job, '1\r')
+  T.wait(8000, function() return stats.sessions[s.id].b.turns == 1 end, 'Stop')
+  T.sleep(300)
+  local b = stats.sessions[s.id].b
+  T.eq(b.prompts, 1, 'prompts')
+  T.eq(b.tools, 4, 'tools (Read, Edit, Bash, Bash)')
+  T.eq(b.added .. '/' .. b.removed, '6/2', 'diff from hooks')
+  T.eq(b.loc_added, 6, 'lines from the OTLP metric')
+  T.eq(b.perm_asks, 1, 'permission asks')
+  T.eq(b.api, 3, 'api requests (OTLP logs)')
+  assert(b.cost > 0, 'cost')
+  assert(sessions.screen(s):find('Apply complete'), 'transcript')
+  T.note('%d tools, +%d -%d, %d api, $%.3f, waited %.1fs', b.tools, b.added, b.removed, b.api, b.cost, b.perm_wait_ms / 1000)
+  sessions.close_all()
+  sessions.list, sessions.cur, sessions.by_id = {}, 0, {}
+end)
+
+T.test('demo: fake agents, alerts, banners, DAEMON, wingman, donut, dashboard, start to finish', function()
+  local demo, stats = require('up.demo'), require('up.stats')
+  local head, wingman, banner, programs = require('up.head'), require('up.wingman'), require('up.banner'), require('up.programs')
+  local seen = { daemon = {}, banners = {}, toasts = {}, rolls = 0, donuts = 0 }
+  local orig = { speak = head.speak, roll = wingman.roll, show = banner.show, toast = banner.toast, donut = programs.donut }
+  head.speak = function(t, o) table.insert(seen.daemon, t); return orig.speak(t, o) end
+  wingman.roll = function(o) seen.rolls = seen.rolls + 1; return orig.roll(o) end
+  banner.show = function(t, o) table.insert(seen.banners, t); return orig.show(t, o) end
+  banner.toast = function(t, o) table.insert(seen.toasts, t); return orig.toast(t, o) end
+  programs.donut = function(o) seen.donuts = seen.donuts + 1; return orig.donut(o) end
+  local t0 = uv.now()
+  local r = demo.run({ speed = 0.1 })
+  local ok, err = pcall(T.wait, 120000, function() return demo.running() == nil end, 'demo to finish')
+  for k, fn in pairs({ speak = head, roll = wingman, show = banner, toast = banner, donut = programs }) do fn[k] = orig[k] end
+  assert(ok, err)
+  T.note('ran %.0fs; banners: %s', (uv.now() - t0) / 1000, table.concat(seen.banners, ', '))
+  T.note('toasts: %s', table.concat(seen.toasts, ' | '))
+  T.eq(#seen.daemon, 3, 'DAEMON speeches (intro, permission, finale)')
+  assert(seen.daemon[2]:find('terraform apply'), 'DAEMON names the command: ' .. seen.daemon[2])
+  T.eq(seen.rolls, 1, 'wingman roll')
+  T.eq(seen.donuts, 1, 'donut')
+  local all = table.concat(seen.banners, '\n') .. '\n' .. table.concat(seen.toasts, '\n')
+  for _, want in ipairs({ 'ULTRAPROMPT', 'GREEN', 'KILL STREAK', 'JACKPOT', '+64 -12', 'needs you', 'approved infra', 'tests failed', 'demo over' }) do
+    assert(all:find(want, 1, true), 'missing ' .. want)
+  end
+  for _, s in ipairs(r.sessions) do T.eq(stats.sessions[s.id].b.turns, 1, s.name .. ' finished') end
+  assert(require('up.dashboard').is_open(), 'dashboard open at the end')
+  require('up.dashboard').close()
+  require('up.sessions').close_all()
 end)
 
 end)
