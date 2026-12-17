@@ -1,5 +1,9 @@
 node_modules/
 .DS_Store
 __pycache__/
-poc/.deps/
+poc/.deps
 poc/.sandbox/
+
+# Claude Code: worktrees other sessions work in, and personal settings
+.claude/worktrees/
+.claude/settings.local.json

@@ -59,6 +59,12 @@ local function sidebar_popup(which, text, hl, col)
   end
 end
 local function meter_popup(text, hl) sidebar_popup('combo', text, hl) end
+-- one character on stage at a time
+local function stage_free()
+  return not (require('up.head').is_open() or require('up.psychic').is_open() or require('up.demo').running()
+    or require('up.wingman').flying > 0)
+end
+M.stage_free = stage_free
 
 -- after stats has seen the event
 local function on(kind, fn)
@@ -96,6 +102,12 @@ local function prompt_rules(e, raw)
   elseif words > 0 and words <= 3 then fire('lazy_prompt', function() juice.popup_session(e.sid, 'LAZY PROMPT', 'info') end) end
   if #letters >= 8 and #caps / #letters > 0.6 or text:lower():find('wtf') then
     fire('rage_prompt', function() juice.impact('#ff0033'); juice.popup_session(e.sid, 'CALM DOWN', 'bad') end)
+    -- now and then the psychic "quits the app" on you (at most every few hours)
+    if math.random() < M.BLACKOUT_CHANCE and stage_free() and ok('blackout', 4 * 3600000) then
+      vim.defer_fn(function()
+        if stage_free() then fire('blackout', function() require('up.psychic').blackout() end) end
+      end, 1200)
+    end
   elseif text:lower():find('please') or text:lower():find('thank') then
     fire('polite', function() juice.popup_session(e.sid, 'SO POLITE', 'good') end)
   end
@@ -338,7 +350,64 @@ local function sessions_rules()
   open_seen = n
 end
 
+-- ---- the psychic (up.psychic) -----------------------------------------------------------
+
+M.PROPHECY_CHANCE = 1 / 25 -- per prompt, after the first few of the day
+M.BLACKOUT_CHANCE = 0.5    -- per rage prompt (cooldown aside)
+M.HANDS_CHANCE = 0.5       -- per watched pot
+M.READ_CHANCE = 0.5        -- per return to the desk after READ_AWAY_MS
+M.READ_AWAY_MS = 300000
+
+-- a prophecy is checked against the very next prompt, from any session
+local function prophecy_rules(e, raw)
+  local psychic = require('up.psychic')
+  local text = raw and raw.prompt or ''
+  local hit, word, got = psychic.check(text)
+  if hit == true then
+    fire('prophecy_fulfilled', function()
+      big('PROPHECY FULFILLED', '"' .. word:upper() .. '" · as foretold', 'jackpot', 2200, 3, 'neon')
+      juice.burst({ n = 40 })
+      flash.pulse({ duration = 1200 })
+      if stage_free() then psychic.perform({ pick(psychic.HIT) }) end
+    end)
+  elseif hit == false then
+    fire('prophecy_failed', function()
+      banner.toast(string.format('the spirits said %s · you said %s', word:upper(), got ~= '' and got:upper() or '…'), { kind = 'info' })
+      sound.play('womp')
+      if stage_free() then psychic.perform({ pick(psychic.MISS) }) end
+    end)
+  elseif stats.today().prompts >= 5 and math.random() < M.PROPHECY_CHANCE and stage_free() and ok('prophecy', 20 * 60000) then
+    -- a few seconds later, so it doesn't land on top of this prompt's own effects
+    vim.defer_fn(function()
+      if stage_free() and not psychic.pending then fire('prophecy', function() psychic.prophecy() end) end
+    end, 4000)
+  end
+end
+
 -- ---- K. the human (up.human) -----------------------------------------------------------------
+
+-- a prompt waiting in line, then Ctrl-Enter forcing it through: SLAM
+local function queued_prompt(e)
+  juice.popup_session(e.sid, 'QUEUED ×' .. (e.d.n or 1), 'info')
+  sound.play('blip')
+end
+local send_now_times = {}
+local function send_now(e)
+  local now = uv.now()
+  table.insert(send_now_times, now)
+  while now - send_now_times[1] > 120000 do table.remove(send_now_times, 1) end
+  local n = #send_now_times
+  local sub = e.d.tool and ('cutting in front of ' .. e.d.tool) or 'cutting the line'
+  if (e.d.queued or 1) > 1 then sub = sub .. ' · ' .. e.d.queued .. ' prompts' end
+  fire('send_now', function()
+    banner.show(n > 1 and ('SEND NOW ×' .. n) or 'SEND NOW', { sub = sub, style = 'slam', now = true, ms = 1400, tier = 3, sound = 'boom' })
+    juice.impact('#ffffff')
+    juice.shake(n > 2 and 600 or 350)
+    flash.pulse({ duration = 700 })
+    sound.play('zap')
+    juice.popup_session(e.sid, '⏩ SEND NOW', 'gold')
+  end)
+end
 
 -- every switch ticks, higher the faster you go; the card you land on shows the count
 local function switch_tick(e)
@@ -359,8 +428,29 @@ M.FRENZY = {
     require('up.wingman').roll({ line = 'PICK ONE, ROOKIE! THEY CAN SEE YOU PANICKING!' })
   end },
   { 'pacing', function(n)
-    if require('up.head').is_open() or require('up.demo').running() then return big('PACING', n .. ' switches', 'boom', nil, 3, 'fire') end
+    if not stage_free() then return big('PACING', n .. ' switches', 'boom', nil, 3, 'fire') end
     require('up.head').speak(n .. ' switches. You are not supervising my machines. You are pacing the hallway, insect.')
+  end },
+  { 'zapping', function(n)
+    big('ZAPPING', n .. ' switches · seen every channel twice', 'streak', 1600, 3, 'fire')
+    juice.coins({ n = 30 })
+  end },
+  { 'spin_cycle', function(n)
+    big('SPIN CYCLE', n .. ' switches', 'combo', 1800, 3, 'assemble')
+    juice.burst({ n = 50 })
+    juice.shake(400)
+  end },
+  { 'centrifuge', function(n)
+    big('CENTRIFUGE', n .. ' switches · the sidebar is a blur', 'boom', 2000, 4, 'zoom')
+    flash.strobe(nil, 6)
+    juice.shake(700)
+  end },
+  { 'vertigo', function(n)
+    big('VERTIGO', n .. ' switches · nobody is working', 'jackpot', 2600, 4, 'slam')
+    flash.pulse({ duration = 2500 })
+    juice.coins({ n = 100 })
+    juice.burst({ n = 60 })
+    require('up.wingman').roll({ line = "I'M GETTING DIZZY UP HERE, ROOKIE!" })
   end },
 }
 local function frenzy_rules(e)
@@ -385,6 +475,14 @@ local function grand_tour(e)
 end
 
 local function watched_pot(e)
+  -- impatient: the psychic tells you to take your hands off the keyboard
+  if math.random() < M.HANDS_CHANCE and stage_free() and ok('psychic_hands', 30 * 60000) then
+    return fire('hands_off', function()
+      require('up.psychic').hands({ on_done = function(s)
+        if s.touched == false then fire('telekinesis', function() end) end
+      end })
+    end)
+  end
   if e.d.n >= 12 then
     fire('staring_contest', function() big('STARING CONTEST', name_of(e.sid) .. ' is winning', 'womp', 1600, 2, 'neon') end)
   else
@@ -416,6 +514,16 @@ end
 
 local function away(e)
   local mins = math.floor(e.d.ms / 60000)
+  -- back from a while away: the psychic wants to know where your mind went
+  if e.d.ms >= M.READ_AWAY_MS and math.random() < M.READ_CHANCE and stage_free() and ok('mind_read', 2 * 3600000) then
+    vim.defer_fn(function()
+      if stage_free() then
+        fire('mind_read', function()
+          require('up.psychic').read({ opener = string.format('You were gone %d minutes. Sit down. Let me see where your mind went.', mins) })
+        end)
+      end
+    end, 2500)
+  end
   if e.d.done > 0 then
     fire('back_at_desk', function()
       big('WELCOME BACK', string.format('gone %dm · %d agent%s finished without you', mins, e.d.done, e.d.done == 1 and '' or 's'), 'coin', 2000, 2, 'neon')
@@ -472,7 +580,7 @@ local function level_up(e)
     end)
   end
   local line = M.DAEMON_LEVELS[d.level]
-  if line and not require('up.head').is_open() and not require('up.demo').running() then
+  if line and stage_free() then
     fire('daemon_level', function() require('up.head').speak(line) end)
   end
 end
@@ -483,9 +591,12 @@ function M.setup()
   if M._setup then return end
   M._setup = true
   combo.setup()
+  require('up.psychic').setup()
   require('up.xp').setup()
   require('up.achievements').setup()
   on('up.xp', xp_gain)
+  on('up.queued', queued_prompt)
+  on('up.send_now', send_now)
   on('up.level', level_up)
   -- where you stand, a moment after startup (unfinished business, TACTICS.md #16)
   vim.defer_fn(function()
@@ -494,7 +605,7 @@ function M.setup()
     banner.toast(string.format('LV %d %s · %s XP to LV %d', st.level, xp.title(st.level),
       require('up.sidebar').commas(xp.need(st.level) - st.xp), st.level + 1), { kind = 'info', ms = 5000 })
   end, 1500)
-  on('UserPromptSubmit', function(e, raw) prompt_rules(e, raw); sessions_rules() end)
+  on('UserPromptSubmit', function(e, raw) prophecy_rules(e, raw); prompt_rules(e, raw); sessions_rules() end)
   on('up.combo', combo_step)
   on('up.combo_end', combo_end)
   on('up.combo_hit', hit_rules)

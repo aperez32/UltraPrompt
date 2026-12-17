@@ -8,6 +8,11 @@ local tmp = vim.fn.tempname()
 vim.fn.mkdir(tmp, 'p')
 
 local sound = require('up.sound')
+-- the psychic shows up at random in the app; here it only appears when a test asks
+do
+  local game = require('up.game')
+  game.PROPHECY_CHANCE, game.BLACKOUT_CHANCE, game.HANDS_CHANCE, game.READ_CHANCE = 0, 0, 0, 0
+end
 
 -- Everything a buffer shows: its text plus virtual text (particle layers and
 -- the assemble banner draw with virtual text).
@@ -83,6 +88,30 @@ T.test('figlet: fonts render, honor their layout, and skip fonts missing charact
   assert(lines and name ~= 'delta_corps_priest_1', 'fit picks a font that draws every character')
   T.note('%d fonts; picked %s for COMBO X8', n, name)
   for _, l in ipairs(figlet.render('X8', 'ansi_shadow')) do T.out('       ' .. l) end
+end)
+
+
+T.test('sound: the wingman never cuts DAEMON off; his line waits, stale ones are dropped', function()
+  local sound = require('up.sound')
+  local order = {}
+  local function line(name, prio, len)
+    sound.say(string.rep('x', len), { priority = prio, on_exit = function() order[#order + 1] = name end })
+  end
+  line('daemon', 2, 30)   -- ~1.6s of (muted, timed) speech
+  T.sleep(200)
+  line('wingman', 1, 8)   -- must wait, not interrupt
+  T.wait(5000, function() return #order == 2 end, 'both spoke')
+  T.eq(table.concat(order, ','), 'daemon,wingman', 'DAEMON finished first, then the wingman')
+  -- DAEMON still interrupts DAEMON, and a line that waited too long is dropped
+  order = {}
+  local wait = sound.WAIT_MS
+  sound.WAIT_MS = 100
+  line('daemon-long', 2, 20)
+  line('wingman-stale', 1, 8)
+  T.wait(4000, function() return #order >= 1 end, 'daemon done')
+  T.sleep(800)
+  sound.WAIT_MS = wait
+  T.eq(table.concat(order, ','), 'daemon-long', 'the stale wingman line was dropped')
 end)
 
 T.test('banner: ten styles, placed around the stage, two at a time, the rest queued', function()
@@ -228,6 +257,129 @@ T.test('wingman: ship barrel-rolls across the screen, comm line shows', function
   assert(vim.tbl_count(cols) > 5, 'ship did not move')
   assert(vim.tbl_count(frames) > 5, 'ship did not roll')
   T.note('%d positions, %d distinct frames', vim.tbl_count(cols), vim.tbl_count(frames))
+end)
+
+T.test('psychic: a levitating brain reads your mind, moves your sessions, fakes a quit, sees your next prompt', function()
+  local psychic, game, events, sessions = require('up.psychic'), require('up.game'), require('up.events'), require('up.sessions')
+  fresh()
+  -- its own throwaway level and achievements: no surprise level-ups mid-test
+  require('up.xp').sandbox(true)
+  require('up.achievements').sandbox(true)
+  -- another project's transcript on this machine: the psychic must never bring it up
+  local dir = vim.fn.tempname()
+  local old_env = vim.env.CLAUDE_CONFIG_DIR
+  vim.env.CLAUDE_CONFIG_DIR = dir
+  vim.fn.mkdir(dir .. '/projects/-x-tax-scraper', 'p')
+  local tf = assert(io.open(dir .. '/projects/-x-tax-scraper/11111111-2222-3333-4444-555555555555.jsonl', 'w'))
+  tf:write(vim.json.encode({ type = 'user', cwd = '/x/tax-scraper', message = { role = 'user', content = 'secret plans' } }) .. '\n')
+  tf:close()
+
+  -- what it watches you do (in memory only), turned into meta commentary
+  psychic.reset()
+  local function emit(kind, d) events.emit({ src = 'up', kind = kind, d = d }) end
+  local function prompt(text)
+    local p = { hook_event_name = 'UserPromptSubmit', session_id = 'psy', prompt = text }
+    events.emit({ src = 'hook', sid = 'psy', kind = 'UserPromptSubmit', d = events.slim_hook(p), raw = p })
+  end
+  for _ = 1, 16 do emit('up.switch', { n = 1 }) end
+  emit('up.esc_spam', { n = 6 })
+  emit('up.backspace', { n = 20 })
+  emit('up.backspace', { n = 20 })
+  emit('up.away', { ms = 600000, done = 0 })
+  emit('up.away', { ms = 300000, done = 1 })
+  emit('up.typing', { wpm = 47, chars = 80 })
+  for _, t in ipairs({ 'fix it', 'continue', 'please make it faster', 'WHY IS THIS STILL BROKEN', 'fix the tests?' }) do prompt(t) end
+  local said = table.concat(psychic.behavior(), '\n')
+  for _, want in ipairs({ 'switched sessions 16 times', 'mashed Escape 6 times', 'backspace 2 times', 'walked away 2 times. 15 minutes',
+    "'fix it'. 'continue'. 'fix the tests?'.", 'shouted at your agents once', '47 words per minute',
+    'average 3 words' }) do
+    assert(said:find(want, 1, true), 'missing "' .. want .. '" in:\n' .. said)
+  end
+  T.eq(psychic.top_word(), 'fix', 'most common first word, from this run')
+  local everything = said .. '\n' .. table.concat(psychic.facts(), '\n')
+  assert(not everything:find('tax') and not everything:find('secret'), 'read outside the app: ' .. everything)
+
+  -- the stage: brain in brain colors, ripples around it, captions, it bobs
+  local done = false
+  local s = psychic.read({ n = 2, out = tmp .. '/psy', on_done = function() done = true end })
+  -- the wingman radios in mid-sentence (a promotion): it flies by in silence
+  T.sleep(150)
+  local wing = require('up.wingman').roll({ ms = 800 })
+  local seen, tops = { brain = 0, ripple = 0, spark = 0 }, {}
+  T.wait(30000, function()
+    local top
+    for _, h in ipairs((require('up.paint').get(s.buf))) do
+      if h[4]:find('UpPsyBrain') then seen.brain = seen.brain + 1; top = math.min(top or 999, h[1]) end
+      if h[4]:find('UpPsyRipple') then seen.ripple = seen.ripple + 1 end
+      if h[4] == 'UpPsySpark' then seen.spark = seen.spark + 1 end
+    end
+    if top then tops[top] = true end
+    return done
+  end, 'reading end')
+  vim.env.CLAUDE_CONFIG_DIR = old_env
+  assert(seen.brain > 0, 'no brain')
+  assert(seen.ripple > 0, 'no ripples')
+  assert(vim.tbl_count(tops) >= 2, 'brain never bobbed')
+  T.eq(#s.said, 4, 'opener, two observations, closer')
+  for k = 2, 3 do assert(said:find(s.said[k], 1, true), 'not about your behavior: ' .. s.said[k]) end
+  for k = 1, 4 do assert(vim.uv.fs_stat(tmp .. '/psy' .. k .. '.aiff'), 'line ' .. k .. ' was cut off: ' .. vim.inspect(vim.fn.readdir(tmp))) end
+  assert(wing.view, 'the wingman still flew by')
+  T.note('%d frames; said: %s', s.frames, table.concat(s.said, ' | '))
+  T.wait(4000, function() return not psychic.is_open() end, 'stage close')
+
+  -- hands off: keep still and the sessions switch by themselves, then come home
+  local a = require('up.demo').fake({ name = 'psy-a' })
+  local b = require('up.demo').fake({ name = 'psy-b' })
+  local home = sessions.cur
+  local visited, hs = {}, nil
+  done = false
+  hs = psychic.hands({ wait = 600, on_done = function() done = true end })
+  T.wait(30000, function() visited[sessions.cur] = true; return done end, 'hands end')
+  T.eq(hs.touched, false, 'kept still')
+  T.eq(vim.tbl_count(visited), 2, 'sessions moved')
+  T.eq(sessions.cur, home, 'back where you were')
+  T.wait(4000, function() return not psychic.is_open() end, 'stage close')
+  -- touch a key and it knows; the key still goes through
+  done = false
+  hs = psychic.hands({ wait = 5000, on_done = function() done = true end })
+  T.wait(10000, function() return hs.caption[1] == '...' end, 'waiting for hands off')
+  vim.api.nvim_input('<Esc>')
+  T.wait(30000, function() return done end, 'hands end')
+  T.eq(hs.touched, true, 'felt the key')
+  T.wait(4000, function() return not psychic.is_open() end, 'stage close')
+
+  -- the fake quit: the whole screen is your shell prompt, then it comes back
+  done = false
+  local bo = psychic.blackout({ ms = 800, on_done = function() done = true end })
+  local cfg = vim.api.nvim_win_get_config(bo.win)
+  T.eq(cfg.width, vim.o.columns, 'covers the screen')
+  local text = table.concat(T.lines(bo.buf), '\n')
+  assert(text:find(bo.prompt .. 'ultraprompt', 1, true), text)
+  assert(bo.prompt:find((vim.env.USER or 'user') .. '@', 1, true), bo.prompt)
+  T.wait(30000, function() return done end, 'the psychic comes back')
+  assert(not vim.api.nvim_win_is_valid(bo.win), 'shell gone')
+  T.wait(4000, function() return not psychic.is_open() end, 'stage close')
+
+  -- prophecy: the next prompt fulfils it (PROPHECY FULFILLED) or not
+  local before = vim.deepcopy(game.fired)
+  done = false
+  psychic.prophecy({ word = 'fix', out = tmp .. '/psy-p', on_done = function() done = true end })
+  T.wait(30000, function() return done end, 'prophecy spoken')
+  T.wait(4000, function() return not psychic.is_open() end, 'stage close')
+  prompt('Fix the flaky test')
+  T.wait(3000, function() return (game.fired.prophecy_fulfilled or 0) > (before.prophecy_fulfilled or 0) end, 'fulfilled')
+  T.eq(psychic.pending, nil, 'used up')
+  T.wait(30000, function() return not psychic.is_open() end, 'stage close')
+  psychic.pending = { word = 'fix' }
+  prompt('add a dark mode')
+  T.wait(3000, function() return (game.fired.prophecy_failed or 0) > (before.prophecy_failed or 0) end, 'missed')
+  T.wait(30000, function() return not psychic.is_open() end, 'stage close')
+  assert(require('up.achievements').unlocked('prophet'), 'achievement')
+  sessions.close(a, { force = true })
+  sessions.close(b, { force = true })
+  require('up.xp').sandbox(false)
+  require('up.achievements').sandbox(false)
+  fresh()
 end)
 
 local function post(path, body, token)
@@ -629,6 +781,79 @@ T.test('app: the workspace (your set of Claude sessions) is kept and Alt-c bring
   require('up.banner').toast = orig_toast
   assert(picked, 'falls back to the picker')
   require('up.resume').find = orig_find
+  fresh()
+end)
+
+
+T.test('human: the switch ladder runs all the way to 120 in one burst, and resets when calm', function()
+  local human, events, game = require('up.human'), require('up.events'), require('up.game')
+  local steps = {}
+  local function spy(e) steps[#steps + 1] = e.d.n end
+  events.on('up.switch_frenzy', spy)
+  local before = vim.deepcopy(game.fired)
+  local gap = human.BURST_GAP
+  human.BURST_GAP = 400
+  T.sleep(500) -- start a fresh burst
+  -- rotate through three sessions (back and forth between two would also be ping-pong)
+  for i = 1, 125 do human.switched('ladder-a' .. (i % 3), 'ladder-a' .. ((i + 1) % 3)) end
+  T.eq(table.concat(steps, ','), table.concat(human.FRENZY, ','), 'every rung once, in order')
+  T.sleep(600) -- calm: the next burst starts over
+  for i = 1, 5 do human.switched('ladder-b' .. (i % 3), 'ladder-b' .. ((i + 1) % 3)) end
+  T.eq(steps[#steps], 5, 'a new burst starts at the bottom')
+  human.BURST_GAP = gap
+  human.calm()
+  events.off('up.switch_frenzy', spy)
+  T.sleep(300)
+  for _, k in ipairs({ 'zapping', 'spin_cycle', 'centrifuge', 'vertigo' }) do
+    assert((game.fired[k] or 0) > (before[k] or 0), 'did not fire: ' .. k)
+  end
+  require('up.banner').clear()
+end)
+
+
+T.test('human: Ctrl-Enter on a queued prompt is SEND NOW (and only then)', function()
+  local sessions, stats, events, human = require('up.sessions'), require('up.stats'), require('up.events'), require('up.human')
+  local banner = require('up.banner')
+  fresh()
+  sessions.open_sidebar()
+  local s = sessions.new({ name = 'busy-one', cmd = { 'sh', '-c', 'exec cat' } })
+  local seen = {}
+  local function spy(e) seen[#seen + 1] = e.kind .. ':' .. (e.d.n or e.d.queued or '') end
+  events.on('up.queued', spy)
+  events.on('up.send_now', spy)
+  local shown = {}
+  local orig = banner.show
+  banner.show = function(t, o) shown[#shown + 1] = t; return orig(t, o) end
+  sessions.switch(sessions.index(s))
+  vim.cmd.startinsert()
+  T.sleep(100)
+  -- nothing queued yet: Ctrl-Enter is just a key
+  api.nvim_input('<C-CR>')
+  T.sleep(100)
+  T.eq(#seen, 0, 'no queue, no SEND NOW')
+  -- the agent works; a prompt sent now waits in line
+  stats.set_state(stats.session(s.id), 'busy')
+  api.nvim_input('also fix the tests<CR>')
+  T.wait(1000, function() return #seen == 1 end, 'queued')
+  T.eq(seen[1], 'up.queued:1', 'one queued')
+  api.nvim_input('<C-CR>')
+  T.wait(1000, function() return #seen == 2 end, 'send now')
+  T.eq(seen[2], 'up.send_now:1', 'SEND NOW with the queued prompt')
+  T.wait(1000, function() return vim.tbl_contains(shown, 'SEND NOW') end, 'the slam')
+  T.eq(human.queued[s.id], 0, 'the queue is spent')
+  api.nvim_input('<C-CR>')
+  T.sleep(150)
+  T.eq(#seen, 2, 'nothing left to force')
+  -- a finished turn clears what was queued
+  api.nvim_input('one more<CR>')
+  T.wait(1000, function() return (human.queued[s.id] or 0) == 1 end, 'queued again')
+  events.emit({ src = 'up', sid = s.id, kind = 'up.turn_done', d = {} })
+  T.eq(human.queued[s.id], nil, 'cleared when the turn ends')
+  banner.show = orig
+  events.off('up.queued', spy)
+  events.off('up.send_now', spy)
+  vim.cmd.stopinsert()
+  banner.clear()
   fresh()
 end)
 
@@ -1113,7 +1338,11 @@ T.test('demo: fake agents, alerts, banners, DAEMON, wingman, donut, dashboard, s
   fresh()
   local demo, stats = require('up.demo'), require('up.stats')
   local head, wingman, banner, programs = require('up.head'), require('up.wingman'), require('up.banner'), require('up.programs')
-  local seen = { daemon = {}, banners = {}, toasts = {}, rolls = 0, donuts = 0 }
+  local psychic, game = require('up.psychic'), require('up.game')
+  local fired = vim.deepcopy(game.fired)
+  local seen = { daemon = {}, banners = {}, toasts = {}, rolls = 0, donuts = 0, psychic = {} }
+  local orig_hands = psychic.hands
+  psychic.hands = function(o) local s = orig_hands(o); seen.psychic[#seen.psychic + 1] = s; return s end
   local orig = { speak = head.speak, roll = wingman.roll, show = banner.show, toast = banner.toast, donut = programs.donut }
   head.speak = function(t, o) table.insert(seen.daemon, t); return orig.speak(t, o) end
   seen.roll_lines = {}
@@ -1123,20 +1352,24 @@ T.test('demo: fake agents, alerts, banners, DAEMON, wingman, donut, dashboard, s
   programs.donut = function(o) seen.donuts = seen.donuts + 1; return orig.donut(o) end
   local t0 = uv.now()
   local r = demo.run({ speed = 0.1 })
-  local ok, err = pcall(T.wait, 120000, function() return demo.running() == nil end, 'demo to finish')
+  local ok, err = pcall(T.wait, 180000, function() return demo.running() == nil end, 'demo to finish')
   for k, fn in pairs({ speak = head, roll = wingman, show = banner, toast = banner, donut = programs }) do fn[k] = orig[k] end
+  psychic.hands = orig_hands
   assert(ok, err)
   T.note('ran %.0fs; banners: %s', (uv.now() - t0) / 1000, table.concat(seen.banners, ', '))
+  T.eq(#seen.psychic, 1, 'the psychic moved the sessions')
+  assert((game.fired.prophecy_fulfilled or 0) > (fired.prophecy_fulfilled or 0), 'the prophecy came true')
   T.note('toasts: %s', table.concat(seen.toasts, ' | '))
   T.eq(#seen.daemon, 3, 'DAEMON speeches (intro, permission, finale)')
   assert(seen.daemon[2]:find('terraform apply'), 'DAEMON names the command: ' .. seen.daemon[2])
   assert(vim.tbl_contains(seen.roll_lines, 'THREE FOR THREE, ROOKIE!'), 'the finale wingman roll')
   T.eq(seen.donuts, 1, 'donut')
   local all = table.concat(seen.banners, '\n') .. '\n' .. table.concat(seen.toasts, '\n')
-  for _, want in ipairs({ 'ULTRAPROMPT', 'GREEN', 'KILL STREAK', 'JACKPOT', 'BIG EDIT', 'COMBO ×3', 'needs you', 'approved infra', 'tests failed', 'demo over' }) do
+  for _, want in ipairs({ 'ULTRAPROMPT', 'GREEN', 'KILL STREAK', 'JACKPOT', 'PROPHECY FULFILLED', 'BIG EDIT', 'COMBO ×3', 'needs you', 'approved infra', 'tests failed', 'demo over' }) do
     assert(all:find(want, 1, true), 'missing ' .. want)
   end
-  for _, s in ipairs(r.sessions) do T.eq(stats.sessions[s.id].b.turns, 1, s.name .. ' finished') end
+  -- each agent finished its job ('ship it', the prophecy, is a second turn for the first)
+  for _, s in ipairs(r.sessions) do assert(stats.sessions[s.id].b.turns >= 1, s.name .. ' finished') end
   assert(require('up.dashboard').is_open(), 'dashboard open at the end')
   require('up.dashboard').close()
   require('up.sessions').close_all()
@@ -1160,8 +1393,19 @@ T.test('demo 2 (chaos mode): every remaining effect fires', function()
   local unlocked = 0
   local function count_ach() unlocked = unlocked + 1 end
   require('up.events').on('up.achievement', count_ach)
+  local psychic = require('up.psychic')
+  local acts, orig_black, orig_read = {}, psychic.blackout, psychic.read
+  psychic.blackout = function(o) acts[#acts + 1] = 'blackout'; return orig_black(o) end
+  psychic.read = function(o)
+    acts.behavior = psychic.behavior() -- what it saw during the demo
+    local s = orig_read(o)
+    acts[#acts + 1] = 'read'
+    acts.said = s.said
+    return s
+  end
   local r = demo.run({ which = 2, speed = 0.5 })
-  local ok, err = pcall(T.wait, 150000, function() return demo.running() == nil end, 'demo 2 to finish')
+  local ok, err = pcall(T.wait, 180000, function() return demo.running() == nil end, 'demo 2 to finish')
+  psychic.blackout, psychic.read = orig_black, orig_read
   slots.pull = orig_pull
   require('up.events').off('up.achievement', count_ach)
   assert(ok, err)
@@ -1184,6 +1428,13 @@ T.test('demo 2 (chaos mode): every remaining effect fires', function()
   if not tokens then missing[#missing + 1] = 'token milestone' end
   assert(#missing == 0, 'did not fire: ' .. table.concat(missing, ', '))
   T.eq(table.concat(pulls, ','), 'triple,pair', 'slot pulls')
+  T.eq(table.concat(acts, ','), 'blackout,read', 'the psychic: fake quit after the rage prompt, a reading at the end')
+  T.note('the reading: %s', table.concat(acts.said or {}, ' | '))
+  local saw = table.concat(acts.behavior, '\n')
+  assert(saw:find('getting shorter', 1, true) and saw:find('shouted at your agents once', 1, true), 'watched the demo prompts:\n' .. saw)
+  for k = 2, math.min(1 + #acts.behavior, #acts.said - 1) do
+    assert(vim.tbl_contains(acts.behavior, acts.said[k]), 'not about the demo: ' .. acts.said[k])
+  end
   T.note('achievements unlocked in demo 2: %d', unlocked)
   assert(unlocked >= 20, 'demo 2 unlocks plenty of achievements: ' .. unlocked)
   T.eq(require('up.combo').records().best_score, best, 'demo scoreboard is a sandbox')

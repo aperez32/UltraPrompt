@@ -12,6 +12,7 @@ api.nvim_set_hl(0, 'UpWingComm', { fg = '#ffdc00', bg = '#101010', bold = true }
 
 M.LINES = { 'ROLL IT, ROOKIE!', 'SPIN TO WIN, HOTSHOT!', "BARREL'S ROLLED. YOU'RE WELCOME." }
 M.VOICE = 'Ralph'
+M.flying = 0 -- passes in the air right now
 
 -- opts: { ms (duration of the pass), line, on_done, quiet }
 function M.roll(opts)
@@ -31,7 +32,11 @@ function M.roll(opts)
     style = 'minimal', border = 'rounded', zindex = 230, focusable = false, noautocmd = true,
   })
   vim.wo[cwin].winhighlight = 'NormalFloat:UpWingComm,FloatBorder:UpWingComm'
-  if not opts.quiet then
+  -- one voice at a time: when DAEMON or the psychic is talking, the wingman
+  -- still flies by and shows the comm line, but keeps radio silence
+  local talking = require('up.head').is_open() or require('up.psychic').is_open()
+  M.flying = M.flying + 1
+  if not opts.quiet and not talking then
     sound.play('zap')
     sound.say(line, { voice = M.VOICE, rate = 220 })
   end
@@ -50,6 +55,7 @@ function M.roll(opts)
       }
     end,
     on_close = function()
+      M.flying = M.flying - 1
       anim.after(600, function()
         anim.close_win(cwin)
         if api.nvim_buf_is_valid(cbuf) then pcall(api.nvim_buf_delete, cbuf, { force = true }) end

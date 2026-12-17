@@ -14,7 +14,7 @@ our own history on disk.
 | 0 | ambient, happens constantly | a blip, a pulse, a card update |
 | 1 | small | toast, short sound, small flash |
 | 2 | notable | banner, sting, screen flash |
-| 3 | big | a character appears (DAEMON, wingman…), strobe |
+| 3 | big | a character appears (DAEMON, wingman, the psychic…), strobe |
 | 4 | legendary | everything at once, rare by design |
 
 **Source:** `hook` Claude Code hook · `otel` OpenTelemetry event/metric ·
@@ -180,6 +180,11 @@ Classified from the Bash command (and exit status), each with pass/fail.
 | are you still there | no keys or prompts for 5 min while agents work | ~ | 1 | nvim ○ |
 | while you were away | terminal regains focus after agents finished | ~ | 2 | nvim ✓ |
 | Esc spam | ≥ 4 Esc / Ctrl-C in 2s | ~ | 1 | nvim ○ |
+| mind read | back at the desk after 5+ min: the psychic comments on how you have used the app since launch (half the time, ≤ every 2h) | ~ | 3 | nvim ✓ |
+| hands off | a watched pot: the psychic moves your sessions if you keep still (half the time, ≤ every 30 min) | ~ | 3 | nvim ✓ |
+| blackout | an all-caps prompt: the app "quits" to a fake shell prompt (half the time, ≤ every 4h) | ~ | 3 | derived ✓ |
+| prophecy | 1 in 25 prompts after the day's 5th: the psychic names your next prompt's first word | ~ | 3 | derived ✓ |
+| prophecy fulfilled / failed | the next prompt starts with that word, or not | + / ~ | 3 / 1 | derived ✓ |
 
 ## L. Ambient
 

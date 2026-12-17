@@ -8,8 +8,11 @@
 -- derived events below reach the event log, with no key content in them.
 --
 -- Emits:
---   up.switch        { from, to, n (switches in the last WINDOW ms), gap }
---   up.switch_frenzy { n, step }  n switches within WINDOW, at each FRENZY step
+--   up.switch        { from, to, n (switches in this burst), gap }
+--   up.queued        { n }  a prompt sent while the agent works (it waits in line)
+--   up.send_now      { queued, tool }  Ctrl-Enter forced the queued prompt(s) in
+--   up.switch_frenzy { n, step }  n switches in one burst, at each FRENZY step
+--                    (a burst lasts while switches come within BURST_GAP)
 --   up.ping_pong     { n, a, b }  bouncing between the same two sessions
 --   up.grand_tour    { n }        every open session (3+) visited within TOUR_MS
 --   up.watched_pot   { n }        kept switching to an agent that is still working
@@ -25,8 +28,8 @@ local uv = vim.uv
 local api = vim.api
 local M = {}
 
-M.WINDOW = 10000           -- switch frenzy window
-M.FRENZY = { 5, 10, 20, 35 }
+M.BURST_GAP = 3000         -- a switch burst lasts while switches come this close
+M.FRENZY = { 5, 10, 20, 35, 50, 70, 95, 120 } -- rewards up the ladder, one burst
 M.PONG_GAP = 3000          -- max gap between bounces
 M.PONG = 6                 -- bounces per ping-pong event
 M.TOUR_MS = 8000
@@ -50,22 +53,26 @@ end
 
 -- ---- switching ------------------------------------------------------------------------
 
-local switches = {}   -- { t } within WINDOW
+local last_switch     -- ms
+local burst = 0       -- switches in this burst
 local frenzy = 0      -- FRENZY steps already fired in this burst
 local pong = { n = 0 }
 local tour = {}       -- sid -> last visit (ms)
 local watch = {}      -- sid -> switches to it while it worked this turn
 local typing          -- forward: reset on switch
 
+-- Forget the current switch burst (tests).
+function M.calm() last_switch, burst, frenzy = nil, 0, 0 end
+
 -- A switch you made (keys), from one session id to another.
 function M.switched(from, to)
   if not to or from == to then return end
   local t = uv.now()
-  local gap = #switches > 0 and t - switches[#switches] or nil
-  while #switches > 0 and t - switches[1] > M.WINDOW do table.remove(switches, 1) end
-  if #switches == 0 then frenzy = 0 end -- calm again: the next burst starts over
-  switches[#switches + 1] = t
-  local n = #switches
+  local gap = last_switch and t - last_switch or nil
+  if not gap or gap > M.BURST_GAP then burst, frenzy = 0, 0 end -- calm again: the next burst starts over
+  last_switch = t
+  burst = burst + 1
+  local n = burst
   typing.reset()
   emit('up.switch', { from = from, to = to, n = n, gap = gap }, to)
 
@@ -118,11 +125,30 @@ local function in_session()
   return api.nvim_get_mode().mode == 't' and vim.b.up_session ~= nil
 end
 
+-- prompts queued per session: Enter on a typed prompt while its agent works
+local queued = {}
+M.queued = queued
+local CTRL_CR = vim.keycode('<C-CR>')
+
 local function on_key(_, typed)
   if typed == nil or typed == '' then return end -- keys from mappings, not your hands
   local t = uv.now()
   M.last_key = t
   idle_fired = false
+
+  -- Ctrl-Enter: SEND NOW, forcing the queued prompt(s) in (only if there are any)
+  if typed == CTRL_CR then
+    if in_session() then
+      local sid = vim.b.up_session
+      if (queued[sid] or 0) > 0 then
+        local rec = require('up.stats').sessions[sid]
+        emit_later('up.send_now', { queued = queued[sid], tool = rec and rec.tool and rec.tool.name }, sid)
+        queued[sid] = 0
+      end
+    end
+    typing.reset()
+    return
+  end
 
   -- Esc / Ctrl-C mashing
   if typed == '\27' or typed == '\3' then
@@ -143,6 +169,15 @@ local function on_key(_, typed)
   bs_run = 0
 
   if typed == '\r' then
+    -- a prompt sent while the agent is still working waits in its queue
+    if in_session() and typing.chars > 0 then
+      local sid = vim.b.up_session
+      local rec = require('up.stats').sessions[sid]
+      if rec and rec.state == 'busy' then
+        queued[sid] = (queued[sid] or 0) + 1
+        emit_later('up.queued', { n = queued[sid] }, sid)
+      end
+    end
     if in_session() and typing.chars >= M.MIN_CHARS and typing.ms >= M.MIN_TYPE_MS then
       local wpm = math.floor(typing.chars / 5 / (typing.ms / 60000) + 0.5)
       if wpm <= M.MAX_WPM then emit_later('up.typing', { wpm = wpm, chars = typing.chars }, vim.b.up_session) end
@@ -193,6 +228,10 @@ function M.setup()
   M.ns = vim.on_key(on_key, api.nvim_create_namespace('up.human'))
   api.nvim_create_autocmd('FocusLost', { callback = function() M.focus(false) end })
   api.nvim_create_autocmd('FocusGained', { callback = function() M.focus(true) end })
+  -- queued prompts go through when the turn ends (or is cut short)
+  for _, k in ipairs({ 'up.turn_done', 'up.turn_failed', 'up.interrupt', 'Interrupt' }) do
+    events.on(k, function(e) if e.sid then queued[e.sid] = nil end end)
+  end
   events.on('up.turn_done', function(e)
     watch[e.sid] = nil
     if away_at then done_away = done_away + 1 end

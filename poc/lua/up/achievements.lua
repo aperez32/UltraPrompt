@@ -37,8 +37,11 @@ M.LIST = {
   { id = 'escfeel', name = 'The Esc Key Has Feelings', desc = 'Mash Esc', rarity = 'common', rule = 'esc_spam' },
   { id = 'warrior', name = 'Keyboard Warrior', desc = 'Type a prompt at 120 WPM', rarity = 'epic', rule = 'keyboard_warrior' },
   -- switching around
-  { id = 'surfer', name = 'Channel Surfer', desc = 'Switch sessions 5 times in 10 seconds', rarity = 'common', rule = 'channel_surfing' },
-  { id = 'indecisive', name = 'Indecisive', desc = 'Switch sessions 20 times in 10 seconds', rarity = 'epic', rule = 'cant_decide', secret = true },
+  { id = 'surfer', name = 'Channel Surfer', desc = 'Switch sessions 5 times in one burst', rarity = 'common', rule = 'channel_surfing' },
+  { id = 'indecisive', name = 'Indecisive', desc = 'Switch sessions 20 times in one burst', rarity = 'epic', rule = 'cant_decide', secret = true },
+  { id = 'cutinline', name = 'Cut in Line', desc = 'Force a queued prompt through with Ctrl-Enter', rarity = 'common', rule = 'send_now' },
+  { id = 'nopatience', name = 'No Patience', desc = 'Force queued prompts through 25 times', rarity = 'rare', rule = 'send_now', count = 25 },
+  { id = 'vertigo', name = 'Vertigo', desc = 'Switch sessions 120 times in one burst', rarity = 'legendary', rule = 'vertigo', secret = true },
   { id = 'tabletennis', name = 'Table Tennis', desc = 'Bounce between two sessions six times', rarity = 'rare', rule = 'ping_pong' },
   { id = 'tour', name = 'Grand Tour', desc = 'Check on every agent (3+) in a few seconds', rarity = 'rare', rule = 'grand_tour' },
   { id = 'pot', name = 'Watched Pot', desc = 'Keep checking on an agent that is still working', rarity = 'common', rule = 'watched_pot' },
@@ -88,6 +91,10 @@ M.LIST = {
   { id = 'seven', name = '777', desc = 'Hit the slot jackpot', rarity = 'epic', slot = 'jackpot' },
   { id = 'soclose', name = 'So Close, Every Time', desc = 'Ten slot near misses', rarity = 'rare', slot = 'near', count = 10 },
   { id = 'bailout', name = 'Too Big to Fail', desc = 'Get bailed out by the house', rarity = 'common', slot = 'bailout' },
+  -- the psychic
+  { id = 'prophet', name = 'Self-Fulfilling Prophecy', desc = 'Send the prompt the psychic foretold', rarity = 'rare', rule = 'prophecy_fulfilled' },
+  { id = 'still', name = 'Hands Where I Can See Them', desc = 'Keep still while the psychic moves your sessions', rarity = 'rare', rule = 'telekinesis' },
+  { id = 'fooled', name = 'It Was All a Dream', desc = 'Watch ULTRAPROMPT quit without you', rarity = 'epic', rule = 'blackout', secret = true },
   -- levels
   { id = 'lv5', name = 'Middle Management', desc = 'Reach level 5', rarity = 'rare', level = 5 },
   { id = 'lv10', name = 'Vibe Lord', desc = 'Reach level 10', rarity = 'epic', level = 10 },
