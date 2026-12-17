@@ -78,6 +78,14 @@ function M.with_store()
   return vim.tbl_filter(function(a) return a.store ~= nil end, M.all())
 end
 
-M.register(require('up.agents.claude'))
+-- Built-in adapters, in picker order. Ones whose module isn't there (yet)
+-- are skipped.
+for _, name in ipairs({ 'claude', 'copilot', 'codex', 'cursor', 'antigravity' }) do
+  local ok, a = pcall(require, 'up.agents.' .. name)
+  if ok then M.register(a)
+  elseif not tostring(a):find("module 'up.agents." .. name .. "' not found", 1, true) then
+    vim.notify('ultraprompt: agent ' .. name .. ' failed to load: ' .. tostring(a), vim.log.levels.WARN)
+  end
+end
 
 return M

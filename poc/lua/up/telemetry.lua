@@ -91,6 +91,7 @@ function M.env()
   M.start()
   return {
     UP_TOKEN = server.token,
+    UP_URL = server.url(''), -- our server, for hook shims and static hook files
     OTEL_METRICS_EXPORTER = 'otlp',
     OTEL_LOGS_EXPORTER = 'otlp',
     OTEL_EXPORTER_OTLP_PROTOCOL = 'http/json',
@@ -102,12 +103,16 @@ function M.env()
 end
 
 -- A shell command for CLIs whose hooks can only run commands: POSTs the hook
--- JSON on stdin to /hook/<agent>, tagged with our session id. Never blocks
--- the agent for long and never fails it.
-function M.hook_shim(agent)
+-- JSON on stdin to /hook/<agent>, tagged with our session id (and the event
+-- name, for CLIs whose payloads don't say which hook fired: it arrives as the
+-- x-up-event header). Prints nothing and always exits 0, so it never blocks,
+-- denies or fails anything. It only uses env vars every session gets
+-- (UP_URL, UP_TOKEN, UP_SESSION), so the same text works in a static hook
+-- file shipped with the app.
+function M.hook_shim(agent, event)
   return string.format(
-    [[curl -s --max-time 3 -H "x-up-token: $UP_TOKEN" -H "x-up-session: $UP_SESSION" --data-binary @- %s >/dev/null 2>&1 || true]],
-    server.url('/hook/' .. agent))
+    [[curl -s --max-time 3 -H "x-up-token: $UP_TOKEN" -H "x-up-session: $UP_SESSION"%s --data-binary @- "$UP_URL/hook/%s" >/dev/null 2>&1 || true]],
+    event and (' -H "x-up-event: ' .. event .. '"') or '', agent)
 end
 
 -- Lines added/removed from a PostToolUse payload (Edit/Write/MultiEdit).
