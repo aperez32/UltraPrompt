@@ -3,14 +3,16 @@
 --
 --   demo 1, the workday (:UpDemo, `poc/ultraprompt --demo`): sidebar cards,
 --     alerts, a permission ask DAEMON makes you approve, red -> green, the
---     donut, slot near miss + jackpot, wingman, KILL STREAK, dashboard
+--     donut, the psychic moving your sessions with its mind, slot near miss +
+--     jackpot, wingman, KILL STREAK, a prophecy fulfilled, dashboard
 --   demo 2, chaos mode (:UpDemo 2, `poc/ultraprompt --demo2`): a combo
 --     chained to x13 (wingman, coins, strobe), a release shipped (FIRST TRY,
 --     FLAWLESS, COMMITTED, SHIPPED, PR OPENED), a build wrecked (TILT, rm -rf,
 --     HUGE EDIT, MONSTER DIFF, DEMOLITION, BIG TURN), a deep thinker (research,
 --     web, plan, SWARM, context 50/75/90, MEMORY WIPE, spend and token
---     milestones), lazy / rage / polite / essay prompts, an interrupt, slot
---     triple and fake win, TRIPLE KILL and a NEW HIGH SCORE
+--     milestones), lazy / rage / polite / essay prompts (the rage one makes
+--     the psychic fake a quit), an interrupt, slot triple and fake win, TRIPLE
+--     KILL, the psychic reading how you prompted, and a NEW HIGH SCORE
 --
 -- The fake agents report through the real pipeline (HTTP hooks, OTLP, status
 -- line), so the only scripted part here is the direction: who types what,
@@ -73,6 +75,18 @@ local function stage(name, fn, timeout)
   if not r then return end
   table.insert(r.queue, { name = name, fn = fn, timeout = timeout or 20000 })
   r.pump()
+end
+
+-- for anything outside the demo that wants the stage (:UpPsychic)
+function M.stage(name, fn, timeout) stage(name, fn, timeout) end
+
+-- a psychic gag on the stage; gag(opts) is one of up.psychic's
+local function psychic(name, gag, opts)
+  stage(name, function(done)
+    opts = opts or {}
+    opts.on_done = function() anim.after(900, done) end
+    gag(opts)
+  end, 60000)
 end
 
 local function daemon(text)
@@ -172,6 +186,18 @@ function M.finale()
     anim.after(2600, done)
   end)
   daemon(string.format('Three agents. %d tools. %d lines. And you did not write a single one. I am almost impressed.', tools, added + removed))
+  -- the psychic foretells your next prompt, then the demo types it: PROPHECY
+  -- FULFILLED comes from the game layer like any prompt
+  psychic('prophecy', require('up.psychic').prophecy, { word = 'ship' })
+  stage('fulfil', function(done)
+    local s = r.sessions[1]
+    sessions.switch(sessions.index(s))
+    M.type(s, 'ship it', function()
+      anim.after(2400, function()
+        require('up.psychic').perform({ require('up.psychic').HIT[1] }, { on_done = function() anim.after(900, done) end })
+      end)
+    end, 90)
+  end, 30000)
   stage('jackpot', function(done)
     require('up.slots').pull({ outcome = 'jackpot', on_done = function() done() end })
   end)
@@ -203,7 +229,10 @@ local function start(opts)
   -- demos level up from scratch (LV 1, bar at 20%) without touching your real level
   require('up.xp').sandbox(true)
   require('up.achievements').sandbox(true)
-  table.insert(r.cleanup, function() require('up.xp').sandbox(false); require('up.achievements').sandbox(false) end)
+  require('up.psychic').sandbox(true) -- it reads the demo's prompts, not yours
+  table.insert(r.cleanup, function()
+    require('up.xp').sandbox(false); require('up.achievements').sandbox(false); require('up.psychic').sandbox(false)
+  end)
   run = r
   function r.on(kind, fn)
     events.on(kind, fn)
@@ -271,6 +300,8 @@ function M.run(opts)
     local d = require('up.programs').donut({ row = 2, col = math.max(0, vim.o.columns - 84) })
     anim.after(4500, function() d.close(); done() end)
   end)
+  -- while they work: hands off the keyboard, the psychic moves the sessions
+  psychic('hands off', require('up.psychic').hands, { wait = 2500 })
   return r
 end
 
@@ -327,6 +358,14 @@ function M.run2(opts)
       r.sessions[#r.sessions + 1] = s
     end
     r.on('up.combo_end', function() r.combo_ended = true end)
+    -- the wrecker's all-caps first prompt: the psychic "quits" the app on you
+    r.on('UserPromptSubmit', function(e)
+      local p = e.raw and e.raw.prompt or ''
+      if not r.blackout and vim.trim(p) == M.AGENTS2[2].first then
+        r.blackout = true
+        psychic('blackout', require('up.psychic').blackout)
+      end
+    end)
     -- DAEMON approves of destruction
     r.on('up.tool', function(e)
       if e.d.name == 'Bash' and (e.d.summary or ''):find('rm%s+%-rf') and not r.daemon_rm then
@@ -421,6 +460,8 @@ function M.finale2(prompts)
     require('up.head').speak(string.format('%d prompts. %d tools. %d lines nobody will ever review. A deleted build folder. Ship it. Then never open this project again.',
       prompts, b.tools, b.lines), { on_done = function() anim.after(1900, done) end })
   end, 30000)
+  -- the psychic watched every prompt: "'again'. 'faster'. 'more'."
+  psychic('mind read', require('up.psychic').read, { n = 3, opener = 'Wait. Before you go. I watched every prompt you sent.' })
   local combo = require('up.combo')
   stage('high score', function(done)
     -- the meter drains 15s after the last prompt: NEW HIGH SCORE

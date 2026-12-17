@@ -2,7 +2,7 @@
 
 ULTRAPROMPT as a Neovim app that wraps the real interactive Claude Code, plus
 the overstimulating layer: sounds, banners, flashing colors, a 3D villain,
-a barrel-rolling wingman, and telemetry from Claude Code hooks.
+a barrel-rolling wingman, a fourth-wall psychic, and telemetry from Claude Code hooks.
 
 ```sh
 poc/deps.sh               # fetch + build third-party pieces into poc/.deps
@@ -13,7 +13,7 @@ poc/ultraprompt --demo2   # demo 2, chaos mode
 
 Commands: `:UpClaude [dir]` (new Claude session), `:UpResume [id|last]` (continue an existing one here), `:UpContinue` (all of last time's), `:UpClose[!]`, `:UpStats` (telemetry dashboard),
 `:UpDemo [1|2]` (the demos, see below), `:UpFake [name]` (a free fake agent session),
-`:UpHead [text]` (DAEMON speaks), `:UpRoll` (wingman), `:UpBanner [text]` (a random style), `:UpFlash`,
+`:UpHead [text]` (DAEMON speaks), `:UpRoll` (wingman), `:UpPsychic [read|hands|blackout|prophecy]` (the psychic; in a demo it queues), `:UpBanner [text]` (a random style), `:UpFlash`,
 `:UpDonut`, `:UpSound [name]`.
 Keys (work inside Claude too): `<A-n>` new Claude session, `<A-j>`/`<A-k>` next/prev session,
 `<A-1>`..`<A-9>` jump, `<A-x>` close the current session (ends it, removes its card; asks
@@ -81,7 +81,7 @@ effects by tier, each rule with a cooldown, using the tactics in
   Touched Grass Once. Level and bar sit at the top of the sidebar with "+N XP"
   rising off it; LEVEL UP banners, PROMOTED stamps with a wingman radio call,
   and DAEMON at levels 5, 10 and 20. Demos level up on a throwaway progression
-- **achievements** (`achievements.lua`): 59, unlocked once and kept, in four
+- **achievements** (`achievements.lua`): 63, unlocked once and kept, in four
   rarities (common 25 XP, rare 75, epic 200, legendary 500), from game rules
   (some after N times), all-time counters, levels and slot outcomes. A
   console-style box slides up from the bottom with a chime; legendary ones
@@ -103,6 +103,20 @@ effects by tier, each rule with a cooldown, using the tactics in
   `figlet.lua`, honoring each font's layout and skipping fonts that lack a
   character. Events pick a fitting style (stamps for shipping, glitch for bad
   news, fire for streaks); the rest are random, never the same twice in a row
+- **THE GREAT GREPPO** (`psychic.lua`): an original fourth-wall psychic, a
+  levitating 3D ASCII brain with psychic ripples. When you come back to your
+  desk it "reads your mind": meta commentary on how you have been using the
+  app since it started (switching sessions, mashing Esc, holding backspace,
+  walking away, approving permissions without reading them, your shortest
+  prompts quoted back at you, shouting, saying please, typing speed), filled in
+  with the app's own numbers when it hasn't watched you long. It tells you to
+  take your hands off the keyboard when you keep checking on a working agent,
+  then switches your sessions "with its mind" (touch a key and it knows);
+  after an all-caps prompt, now and then "quits" the app to a fake shell
+  prompt; and once in a while names the first word of your next prompt
+  (PROPHECY FULFILLED, or the spirits misheard you). It only knows what
+  ULTRAPROMPT saw: it never reads other projects, Claude transcripts or shell
+  history, and what it watches stays in memory until you quit
 - **PROMPT SLOTS** (`slots.lua`): some prompts pull a slot machine (near
   misses, losses disguised as wins, anticipation) somewhere new each time;
   `:UpSlots [outcome]`
@@ -116,17 +130,22 @@ the real pipeline, so everything on screen is the real thing reacting.
 
 - **Demo 1, the workday** (`poc/ultraprompt --demo`, `:UpDemo`): three agents
   get prompts; sidebar cards, done / needs-you / failed alerts, a BIG EDIT,
-  the donut while they all work, DAEMON demanding you approve `terraform
-  apply`, TESTS RED then GREEN, a slot near miss, DOUBLE KILL, then the
-  wingman, KILL STREAK, DAEMON's verdict, a jackpot and the dashboard.
+  the donut while they all work, the psychic switching your sessions with
+  its mind, DAEMON demanding you approve `terraform apply`, TESTS RED then
+  GREEN, a slot near miss, DOUBLE KILL, then the wingman, KILL STREAK,
+  DAEMON's verdict, the psychic foretelling "ship it" (PROPHECY FULFILLED), a
+  jackpot and the dashboard.
 - **Demo 2, chaos mode** (`poc/ultraprompt --demo2`, `:UpDemo 2`): prompts
   chained to COMBO ×13 (HEATING UP, ON FIRE, RAMPAGE with the wingman,
-  GODLIKE), lazy / all-caps / polite / essay prompts, an interrupt. A shipper
+  GODLIKE), lazy / all-caps / polite / essay prompts (the all-caps one makes
+  the psychic fake a quit to your shell), an interrupt. A shipper
   (FIRST TRY, COMMITTED, SHIPPED, PR OPENED, FLAWLESS), a wrecker (TILT,
   `rm -rf` with DAEMON's blessing, HUGE EDIT, MONSTER DIFF, DEMOLITION, BIG
   TURN) and a thinker (research mode, the web, a plan, SWARM, context
   50/75/90%, MEMORY WIPE, spend and token milestones). A slot triple and a
-  fake "WIN!", TRIPLE KILL, DAEMON's verdict and a NEW HIGH SCORE.
+  fake "WIN!", TRIPLE KILL, DAEMON's verdict, the psychic reading how you
+  prompted (it quotes your laziest prompts back) and a NEW HIGH SCORE.
+  `:UpPsychic` during a demo waits its turn on the demo's stage.
 
 Afterwards the fake agents stay up: type anything into them for more.
 `--demo`/`--demo2` keep their own history; `:UpDemo` inside the app doesn't
@@ -157,6 +176,7 @@ too, keeping swap files if there were unsaved edits.
 | 3D ASCII renderer | [autopawn/3d-ascii-viewer](https://github.com/autopawn/3d-ascii-viewer) (MIT), plus a 4-line light-direction patch |
 | DAEMON's face | MediaPipe canonical face mesh (Apache-2.0), posed by `tools/make_face.py` (trimesh) |
 | wingman's ship | Kenney Space Kit (CC0) |
+| the psychic's brain | generated by `tools/make_brain.py` (trimesh): no outside model |
 | sound | `afplay` (synthesized WAVs), `say` (fixed voices, never enumerated) |
 
 ## Tests

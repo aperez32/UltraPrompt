@@ -89,6 +89,10 @@ M.LIST = {
   { id = 'seven', name = '777', desc = 'Hit the slot jackpot', rarity = 'epic', slot = 'jackpot' },
   { id = 'soclose', name = 'So Close, Every Time', desc = 'Ten slot near misses', rarity = 'rare', slot = 'near', count = 10 },
   { id = 'bailout', name = 'Too Big to Fail', desc = 'Get bailed out by the house', rarity = 'common', slot = 'bailout' },
+  -- the psychic
+  { id = 'prophet', name = 'Self-Fulfilling Prophecy', desc = 'Send the prompt the psychic foretold', rarity = 'rare', rule = 'prophecy_fulfilled' },
+  { id = 'still', name = 'Hands Where I Can See Them', desc = 'Keep still while the psychic moves your sessions', rarity = 'rare', rule = 'telekinesis' },
+  { id = 'fooled', name = 'It Was All a Dream', desc = 'Watch ULTRAPROMPT quit without you', rarity = 'epic', rule = 'blackout', secret = true },
   -- levels
   { id = 'lv5', name = 'Middle Management', desc = 'Reach level 5', rarity = 'rare', level = 5 },
   { id = 'lv10', name = 'Vibe Lord', desc = 'Reach level 10', rarity = 'epic', level = 10 },

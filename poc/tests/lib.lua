@@ -31,6 +31,8 @@ function M.wait(ms, cond, what)
 end
 
 function M.test(name, fn)
+  -- UP_ONLY=<text>: run only the tests whose name contains it
+  if vim.env.UP_ONLY and not name:find(vim.env.UP_ONLY, 1, true) then return end
   local t0 = vim.uv.hrtime()
   local ok, err = xpcall(fn, debug.traceback)
   local ms = (vim.uv.hrtime() - t0) / 1e6

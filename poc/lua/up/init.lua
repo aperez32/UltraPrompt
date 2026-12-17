@@ -76,6 +76,19 @@ function M.setup(opts)
   cmd('UpBanner', function(a) require('up.banner').show(a.args ~= '' and a.args or 'KILL STREAK', { sub = 'x3 MULTIPLIER', sound = 'streak' }) end, { nargs = '?' })
   cmd('UpDonut', function() M.donut = M.donut and (M.donut.close() and nil) or require('up.programs').donut() end, {})
   cmd('UpHead', function(a) require('up.head').speak(a.args ~= '' and a.args or 'Look at you, hacker. A pathetic creature of meat and bone, prompting my machines.') end, { nargs = '?' })
+  cmd('UpPsychic', function(a)
+    local p = require('up.psychic')
+    local gag = ({ read = p.read, hands = p.hands, blackout = p.blackout, prophecy = p.prophecy })[a.args ~= '' and a.args or 'read']
+    if not gag then return vim.notify('UpPsychic: read, hands, blackout or prophecy', vim.log.levels.WARN) end
+    local demo = require('up.demo')
+    if demo.running() then
+      -- one character at a time: it takes the demo's stage after whoever is on it
+      demo.stage('psychic', function(done) gag({ on_done = function() vim.defer_fn(done, 900) end }) end, 60000)
+    else
+      if require('up.head').is_open() then require('up.head').close() end
+      gag()
+    end
+  end, { nargs = '?', complete = function() return { 'read', 'hands', 'blackout', 'prophecy' } end })
   cmd('UpRoll', function(a) require('up.wingman').roll({ line = a.args ~= '' and a.args or nil }) end, { nargs = '?' })
   cmd('UpFlash',function() require('up.flash').pulse({ duration = 1500 }); require('up.flash').strobe(nil, 6) end, {})
   cmd('UpSound', function(a) require('up.sound').play(a.args ~= '' and a.args or 'combo') end, { nargs = '?', complete = function() return vim.tbl_keys(require('up.sound').effects) end })
