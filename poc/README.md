@@ -9,6 +9,8 @@ poc/deps.sh               # fetch + build third-party pieces into poc/.deps
 poc/ultraprompt           # NVIM_APPNAME=ultraprompt-poc nvim -u poc/init.lua
 poc/ultraprompt --demo    # demo 1, the workday: fake agents, no tokens, its own history
 poc/ultraprompt --demo2   # demo 2, chaos mode
+poc/ultraprompt --continue          # reopen the sessions you had up last time
+poc/ultraprompt --resume [id|last]  # continue a Claude Code session in here (picker without an id)
 ```
 
 Commands: `:UpClaude [dir]` (new Claude session), `:UpNew <agent> [dir]` (new session with any agent), `:UpResume [id|last]` (continue an existing one here), `:UpContinue` (all of last time's), `:UpClose[!]`, `:UpStats` (telemetry dashboard),
@@ -20,6 +22,8 @@ Keys (work inside Claude too): `<A-n>` new Claude session, `<A-j>`/`<A-k>` next/
 again while it works), `<A-c>` continue the sessions you had up last time, `<A-s>` dashboard,
 `<A-a>` achievements, `<A-q>` quit (asks again while agents work), `<A-r>` restart in place
 (Claude sessions come back via `--resume`; for picking up code changes); `gt`/`gT` in normal mode; `<C-\><C-n>` leaves terminal mode.
+`<C-CR>` in a session with a queued prompt (one you sent while the agent was still working)
+forces it through: SEND NOW.
 
 ## Bring a session in
 
@@ -65,7 +69,8 @@ random port, per-run token), nothing leaves the machine:
 Everything becomes one event stream (`lua/up/events.lua`), aggregated per
 session / today / all time (`lua/up/stats.lua`), logged to
 `~/.local/state/<app>/telemetry/` (events JSONL per day, slimmed: no file
-contents) with totals in `stats.json`. The sidebar shows a live card per session
+contents, no account identity, no prompt or response text from
+OpenTelemetry) with totals in `stats.json`. The sidebar shows a live card per session
 (busy / NEEDS YOU / DONE), alerts toast + chime when a background session
 finishes, fails, or needs you (macOS notification when the terminal is
 unfocused).
@@ -87,8 +92,10 @@ effects by tier, each rule with a cooldown, using the tactics in
   the meter drains in the sidebar, and a high score gets its own banner
 - **XP and levels** (`xp.lua`): prompts, tool calls (failures earn a little),
   turns, lines and every notable event pay XP, multiplied by the live combo.
-  Levels come fast, then slow (100 XP for LV 2, ~2,500 for LV 11); the bar
-  starts 20% full; titles climb from Prompt Intern through 10x Vibe Lord to
+  Levels come fast, then slow hard (120 XP for LV 2, about 7,500 from LV 10
+  to 11), and a rule's bonus shrinks each time it fires in a day (full, 1/2,
+  1/3...), so steady work levels you, not farming one trick; the bar starts
+  20% full; titles climb from Prompt Intern through 10x Vibe Lord to
   Touched Grass Once. Level and bar sit at the top of the sidebar with "+N XP"
   rising off it; LEVEL UP banners, PROMOTED stamps with a wingman radio call,
   and DAEMON at levels 5, 10 and 20. Demos level up on a throwaway progression
@@ -106,6 +113,20 @@ effects by tier, each rule with a cooldown, using the tactics in
   double / triple kill, all clear, speedrun, marathon, swarm, context 50/75/90%,
   memory wipe, spend and token milestones, full house, lazy / rage / polite
   prompts, night owl, good morning, welcome back
+- **you, in the app** (`human.lua`): what you do in ULTRAPROMPT itself. Keys
+  are counted, never kept. A burst of session switches (each at most 3s after
+  the last) climbs a ladder: CHANNEL SURFING at 5, SWITCH FRENZY 10, CAN'T
+  DECIDE 20 (the wingman), DAEMON at 35 ("you are pacing the hallway"), ZAPPING
+  50, SPIN CYCLE 70, CENTRIFUGE 95 and VERTIGO at 120. Also PING PONG between
+  two sessions, a GRAND TOUR of all of them, checking on a working agent
+  (watched pot), typing speed and KEYBOARD WARRIOR, Esc and Backspace mashing,
+  walking away and coming back, "are you still there?", and closing a session
+  right after opening it. A prompt sent while the agent works is QUEUED;
+  Ctrl-Enter forces it in: a SEND NOW slam (shake, white flash, boom), counting
+  up if you keep doing it
+- **voices**: DAEMON outranks the wingman. A radio call that lands while DAEMON
+  talks waits for him to finish (and is dropped if it would be more than 5s
+  late), so his lines are never cut off
 - **banners** (`banner.lua`): ten styles placed around the stage (never over
   the sidebar): slam, stamp, slide, ticker, neon, glitch, fire, drop, zoom,
   assemble; up to two at once without overlapping, the rest queued by
@@ -193,7 +214,9 @@ too, keeping swap files if there were unsaved edits.
 ## Tests
 
 ```sh
-poc/tests/run features   # effects, sessions, keys, cleanup, fake agent, the whole demo (headless, muted)
+poc/tests/run features   # effects, sessions, keys, cleanup, fake agent, both demos (headless, muted)
+UP_ONLY=slots poc/tests/run features   # only the tests whose name contains "slots"
+poc/tests/bench.sh       # CPU, child CPU, main-loop lag and Lua heap per scenario in the real TUI
 poc/tests/run claude     # real Claude Code: hooks, Shift-Enter, status line, claudecode.nvim (haiku, a few cents)
 poc/tests/stress.sh      # everything at once in a real TUI under tmux: lag, key latency, CPU
 python3 poc/tools/ansi2png.py capture.ansi out.png   # look at a `tmux capture-pane -e` frame
