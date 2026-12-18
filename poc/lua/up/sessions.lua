@@ -95,6 +95,8 @@ function M.new(opts)
     vim.notify('ultraprompt: no agent called ' .. tostring(opts.agent), vim.log.levels.ERROR)
     return nil
   end
+  -- what Alt-n's "don't ask again" opens: the agent you started last
+  if agent and not opts.resume then agents.remember(agent.name) end
   local info = { id = id, cwd = cwd, resume = opts.resume ~= nil }
   local cmd = opts.cmd or agent.command(info, opts)
   local env = vim.tbl_extend('force', telemetry.env(), agent and agent.env and agent.env(info) or {}, { UP_SESSION = id }, opts.env or {})

@@ -47,7 +47,14 @@ function M.setup(opts)
   for i = 1, 9 do map({ 'n', 't' }, '<A-' .. i .. '>', function() sessions.switch(i, you) end, { desc = 'session ' .. i }) end
   map({ 'n', 't' }, '<A-s>', function() require('up.dashboard').toggle() end, { desc = 'telemetry dashboard' })
   map({ 'n', 't' }, '<A-a>', function() require('up.achievements').toggle_list() end, { desc = 'achievements' })
-  map({ 'n', 't' }, '<A-n>', function() sessions.open_sidebar(); sessions.new({}) end, { desc = 'new agent session' })
+  -- Alt-n asks which installed agent to start (or opens the one you used last
+  -- after "don't ask again"); Alt-Shift-n always asks
+  local function new_session(opts)
+    require('up.agents').choose(function(name) sessions.open_sidebar(); sessions.new({ agent = name }) end, opts)
+  end
+  M.new_session = new_session
+  map({ 'n', 't' }, '<A-n>', function() new_session() end, { desc = 'new agent session' })
+  map({ 'n', 't' }, '<A-N>', function() new_session({ ask = true }) end, { desc = 'new agent session, pick the agent' })
   map({ 'n', 't' }, '<A-x>', function() sessions.close() end, { desc = 'close the current session' })
   map({ 'n', 't' }, '<A-c>', function() require('up.app').continue() end, { desc = 'continue the sessions from last time' })
   map({ 'n', 't' }, '<A-q>', function() require('up.app').quit() end, { desc = 'quit ULTRAPROMPT' })
@@ -74,6 +81,9 @@ function M.setup(opts)
 
   local cmd = vim.api.nvim_create_user_command
   cmd('UpClaude', function(a) sessions.open_sidebar(); sessions.new({ agent = 'claude', cwd = a.args ~= '' and vim.fn.expand(a.args) or nil }) end, { nargs = '?', complete = 'dir' })
+  -- :UpAgent: Alt-n asks which agent again (undoes "don't ask again"), and asks now
+  cmd('UpAgent', function() require('up.agents').set_ask(true); new_session({ ask = true }) end,
+    { desc = 'pick the agent for a new session; Alt-n asks again from now on' })
   -- :UpNew <agent> [dir]
   cmd('UpNew', function(a)
     local name, dir = a.fargs[1], a.fargs[2]

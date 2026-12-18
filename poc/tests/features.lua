@@ -901,6 +901,79 @@ T.test('telemetry: hooks arrive over HTTP; wrong token is rejected', function()
   assert(cmd:find('--resume abc', 1, true) and cmd:find('--model haiku', 1, true), cmd)
 end)
 
+T.test("agents: Alt-n asks which installed agent, last used first; don't ask again opens that one", function()
+  local agents = require('up.agents')
+  local p = agents.prefs()
+  local saved = { last = p.last, ask = p.ask }
+  local orig_avail, orig_select, orig_notify = agents.available, vim.ui.select, vim.notify
+  local installed = { claude = true, codex = true, antigravity = true }
+  agents.available = function(a) return installed[a.name] == true end
+  local asked, got
+  local pick -- which item the "user" picks: a function(items) -> item
+  vim.ui.select = function(items, o, on_choice)
+    asked = vim.tbl_map(o.format_item, items)
+    on_choice(pick(items))
+  end
+  local function choose(opts) got = nil; asked = nil; agents.choose(function(n) got = n end, opts) end
+  agents.set_ask(true)
+  agents.remember('codex')
+  -- only installed agents, last used on top, then "don't ask again"
+  pick = function(items) return items[3] end
+  choose()
+  T.eq(asked[1], 'Codex  · last used', 'last used first')
+  T.eq(asked[2], 'Claude Code', 'then the usual order')
+  T.eq(asked[3], 'Antigravity', 'only installed ones')
+  T.eq(#asked, 4, 'three agents + the opt-out')
+  assert(asked[4]:find("Don't ask again") and asked[4]:find('Codex'), asked[4])
+  T.eq(got, 'antigravity', 'picked agent starts')
+  -- escape cancels: nothing starts
+  pick = function() return nil end
+  choose()
+  T.eq(got, nil, 'cancel starts nothing')
+  -- don't ask again: opens the last used one now and from then on
+  pick = function(items) return items[#items] end
+  choose()
+  T.eq(got, 'codex', "don't ask again opens the last used one")
+  T.eq(agents.prefs().ask, false, 'remembered')
+  choose()
+  T.eq(asked, nil, 'no question any more')
+  T.eq(got, 'codex', 'straight to it')
+  -- Alt-Shift-n still asks
+  pick = function(items) return items[2] end
+  choose({ ask = true })
+  assert(asked, 'asks when forced')
+  T.eq(got, 'claude', 'forced pick')
+  -- the last used one got uninstalled: falls back to the first installed
+  installed.codex = nil
+  choose()
+  T.eq(got, 'claude', 'falls back when the last one is gone')
+  -- one installed: no question; none: says so, starts nothing
+  installed = { claude = true }
+  agents.set_ask(true)
+  choose()
+  T.eq(asked, nil, 'one agent: no question')
+  T.eq(got, 'claude', 'one agent: opens it')
+  installed = {}
+  local warned
+  vim.notify = function(msg) warned = msg end
+  choose()
+  vim.notify = orig_notify
+  T.eq(got, nil, 'nothing installed: nothing starts')
+  assert(warned and warned:find('no agent CLI'), tostring(warned))
+  -- starting a session remembers its agent; a resume doesn't
+  agents.available, vim.ui.select = orig_avail, orig_select
+  local sessions = require('up.sessions')
+  fresh()
+  sessions.new({ agent = 'claude', bin = 'true', args = {} })
+  T.eq(agents.prefs().last, 'claude', 'last opened is remembered')
+  agents.remember('codex')
+  sessions.new({ agent = 'claude', bin = 'true', args = {}, resume = '00000000-0000-4000-8000-000000000000' })
+  T.eq(agents.prefs().last, 'codex', 'a resume is not a choice')
+  fresh()
+  agents.remember(saved.last or 'claude')
+  agents.set_ask(saved.ask ~= false)
+end)
+
 T.test('agents: another CLI plugs in through an adapter (command, env, hook shim, normalize)', function()
   local agents, sessions, stats = require('up.agents'), require('up.sessions'), require('up.stats')
   stats.setup()

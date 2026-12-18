@@ -78,6 +78,97 @@ function M.with_store()
   return vim.tbl_filter(function(a) return a.store ~= nil end, M.all())
 end
 
+-- Adapters whose CLI is installed (on PATH right now), registration order.
+function M.installed()
+  return vim.tbl_filter(M.available, M.all())
+end
+
+-- ---- choosing the agent for a new session ------------------------------------
+--
+-- Alt-n asks which installed agent to start, unless you picked "don't ask
+-- again": then it starts the one you opened last. Kept between launches in
+-- stdpath('state')/agents.json as { last = 'codex', ask = false }.
+
+local prefs
+local function prefs_path() return vim.fn.stdpath('state') .. '/agents.json' end
+
+function M.prefs()
+  if not prefs then
+    prefs = { ask = true }
+    local f = io.open(prefs_path(), 'r')
+    if f then
+      local ok, d = pcall(vim.json.decode, f:read('*a'))
+      f:close()
+      if ok and type(d) == 'table' then prefs = vim.tbl_extend('force', prefs, d) end
+    end
+  end
+  return prefs
+end
+
+local function save_prefs()
+  vim.fn.mkdir(vim.fn.fnamemodify(prefs_path(), ':h'), 'p')
+  local f = io.open(prefs_path(), 'w')
+  if f then f:write(vim.json.encode(M.prefs())); f:close() end
+end
+
+-- The agent you opened last (sessions.new calls this).
+function M.remember(name)
+  local p = M.prefs()
+  if p.last ~= name then p.last = name; save_prefs() end
+end
+
+-- Whether Alt-n asks (false after "don't ask again").
+function M.set_ask(on)
+  M.prefs().ask = on and true or false
+  save_prefs()
+end
+
+-- What "don't ask again" opens: the agent you opened last if it's still
+-- installed, otherwise the first installed one.
+function M.preferred(list)
+  list = list or M.installed()
+  for _, a in ipairs(list) do
+    if a.name == M.prefs().last then return a end
+  end
+  return list[1]
+end
+
+-- Pick the agent for a new session, then cb(name). opts.ask: ask even after
+-- "don't ask again". Nothing installed: says so, cb isn't called.
+function M.choose(cb, opts)
+  opts = opts or {}
+  local list = M.installed()
+  if #list == 0 then
+    local bins = vim.tbl_map(function(a) return a.bin end, M.all())
+    vim.notify('ultraprompt: no agent CLI found on PATH (' .. table.concat(bins, ', ') .. ')', vim.log.levels.ERROR)
+    return
+  end
+  local pref = M.preferred(list)
+  if #list == 1 or (not opts.ask and not M.prefs().ask) then return cb(pref.name) end
+  -- the one you used last on top, then the rest in their usual order
+  local items = { pref }
+  for _, a in ipairs(list) do
+    if a ~= pref then items[#items + 1] = a end
+  end
+  items[#items + 1] = { never = true }
+  vim.ui.select(items, {
+    prompt = 'Start which agent?',
+    format_item = function(it)
+      if it.never then return "Don't ask again (always " .. pref.label .. ')' end
+      return it.label .. (it.name == M.prefs().last and '  · last used' or '')
+    end,
+  }, function(choice)
+    if not choice then return end
+    if choice.never then
+      M.set_ask(false)
+      local banner = package.loaded['up.banner']
+      if banner then banner.toast('new sessions: ' .. pref.label .. ' · Alt-Shift-n or :UpAgent to choose', { kind = 'info', ms = 4000 }) end
+      return cb(pref.name)
+    end
+    cb(choice.name)
+  end)
+end
+
 -- Built-in adapters, in picker order. Ones whose module isn't there (yet)
 -- are skipped.
 for _, name in ipairs({ 'claude', 'copilot', 'codex', 'cursor', 'antigravity' }) do
