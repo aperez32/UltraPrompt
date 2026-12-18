@@ -19,7 +19,7 @@ local M = {}
 -- JSON with `null` as nil (vim.NIL is truthy and not a number)
 local function decode(body) return vim.json.decode(body, { luanil = { object = true, array = true } }) end
 
--- StatusLine handler (msg) -> text shown in the agent's status line
+-- StatusLine handler (msg, card id) -> text shown in the agent's status line
 M.status_text = function() return '' end
 
 -- Hooks from another CLI: its adapter turns the payload into bus events
@@ -45,28 +45,50 @@ function M.add_agent(a)
   if M.started and a.normalize then server.route('/hook/' .. a.name, agent_hook(a)) end
 end
 
+-- Claude Code changes its session id inside one process (/resume, /clear), so
+-- its hooks and status line also send ours (x-up-session: the card's id).
+-- Everything is filed under the card; OpenTelemetry only knows Claude's id, so
+-- the pairs seen on hooks translate that. The card remembers the conversation
+-- it is on now (s.native), for bringing it back later.
+M.alias = {} -- Claude's id -> the card's id
+local function card_id(native, req, ending)
+  local ours = req and req.headers and req.headers['x-up-session']
+  if not ours or ours == '' then return native and M.alias[native] or native end
+  if native then
+    M.alias[native] = ours
+    local s = require('up.sessions').by_id[ours]
+    if s and not ending and s.native ~= native then -- a SessionEnd names the one it leaves
+      s.native = native
+      events.emit({ src = 'up', kind = 'up.session_list', d = { moved = s.name } }) -- saves the workspace
+    end
+  end
+  return ours
+end
+
 function M.start()
   if M.started then return server.port end
   server.start()
   server.route('/hook', {
-    handler = function(body)
+    handler = function(body, req)
       local p = decode(body)
-      events.emit({ src = 'hook', sid = p.session_id, kind = p.hook_event_name or 'unknown', d = events.slim_hook(p), raw = p })
+      local sid = card_id(p.session_id, req, p.hook_event_name == 'SessionEnd')
+      events.emit({ src = 'hook', sid = sid, kind = p.hook_event_name or 'unknown', d = events.slim_hook(p), raw = p })
     end,
   })
   server.route('/status', {
     reply = true,
-    handler = function(body)
+    handler = function(body, req)
       local p = decode(body)
-      events.emit({ src = 'status', sid = p.session_id, kind = 'StatusLine', d = p })
-      return M.status_text(p)
+      local sid = card_id(p.session_id, req, true)
+      events.emit({ src = 'status', sid = sid, kind = 'StatusLine', d = p })
+      return M.status_text(p, sid)
     end,
   })
   server.route('/v1/logs', {
     ack = '{}',
     handler = function(body)
       for _, rec in ipairs(otlp.logs(decode(body))) do
-        events.emit({ src = 'otel', sid = rec.attrs['session.id'] or rec.resource['session.id'], kind = rec.name, d = events.slim_otel(rec.attrs), raw = rec.attrs })
+        events.emit({ src = 'otel', sid = card_id(rec.attrs['session.id'] or rec.resource['session.id']), kind = rec.name, d = events.slim_otel(rec.attrs), raw = rec.attrs })
       end
     end,
   })
@@ -75,7 +97,7 @@ function M.start()
     handler = function(body)
       for _, pt in ipairs(otlp.metrics(decode(body))) do
         local d = vim.tbl_extend('force', events.slim_otel(pt.attrs), { value = pt.value })
-        events.emit({ src = 'metric', sid = pt.attrs['session.id'] or pt.resource['session.id'], kind = pt.name, d = d })
+        events.emit({ src = 'metric', sid = card_id(pt.attrs['session.id'] or pt.resource['session.id']), kind = pt.name, d = d })
       end
     end,
   })

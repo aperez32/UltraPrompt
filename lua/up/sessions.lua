@@ -103,7 +103,10 @@ end)
 -- instead of an agent, e.g. a fake one in tests and demos), env }
 function M.new(opts)
   opts = opts or {}
-  local id = opts.resume or uuid()
+  -- the card's id: the conversation's own, unless a card that started on it has
+  -- moved to another one since (/resume) and still goes by that id
+  local id = opts.resume
+  if not id or M.by_id[id] then id = uuid() end
   local cwd = opts.cwd or vim.fn.getcwd()
   local agent = not opts.cmd and agents.get(opts.agent) or nil
   if not opts.cmd and not agent then
@@ -112,14 +115,14 @@ function M.new(opts)
   end
   -- what Alt-n's "don't ask again" opens: the agent you started last
   if agent and not opts.resume then agents.remember(agent.name) end
-  local info = { id = id, cwd = cwd, resume = opts.resume ~= nil }
+  local info = { id = opts.resume or id, cwd = cwd, resume = opts.resume ~= nil }
   local cmd = opts.cmd or agent.command(info, opts)
   local env = vim.tbl_extend('force', telemetry.env(), agent and agent.env and agent.env(info) or {}, { UP_SESSION = id }, opts.env or {})
 
   local buf = api.nvim_create_buf(true, false)
   local win = M.main_win()
   api.nvim_win_set_buf(win, buf)
-  local s = { id = id, buf = buf, cwd = cwd, name = opts.name or vim.fn.fnamemodify(cwd, ':t'), resumed = opts.resume ~= nil,
+  local s = { id = id, native = opts.resume or id, buf = buf, cwd = cwd, name = opts.name or vim.fn.fnamemodify(cwd, ':t'), resumed = opts.resume ~= nil,
     agent = agent and agent.name or nil, t0 = vim.uv.now() }
   api.nvim_win_call(win, function()
     s.job = vim.fn.jobstart(cmd, {
@@ -150,6 +153,13 @@ function M.new(opts)
 end
 
 function M.current() return M.list[M.cur] end
+
+-- The card (in any window) whose agent is on conversation `native` right now.
+function M.on_conversation(native)
+  for _, s in pairs(M.by_id) do
+    if (s.native or s.id) == native then return s end
+  end
+end
 
 -- opts.user: you pressed a key for it (counted by up.human)
 function M.switch(i, opts)

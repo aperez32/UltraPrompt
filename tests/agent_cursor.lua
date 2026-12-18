@@ -239,8 +239,7 @@ T.test('cursor: two recorded turns end up as the right stats', function()
 
   -- Ctrl-C twice: sessionEnd
   hook('sessionEnd', sid, P('sessionEnd', { reason = 'completed', final_status = 'completed', duration_ms = 79720, is_background_agent = false }))
-  T.wait(3000, function() return rec.state == 'exited' end, 'sessionEnd')
-  T.eq(cursor._watch[sid], nil, 'transcript no longer watched')
+  T.wait(3000, function() return cursor._watch[sid] == nil and rec.state == 'idle' end, 'sessionEnd: transcript no longer watched, the process is still there')
   -- privacy: the payloads' email never reaches the bus
   for _, e in ipairs(seen) do
     assert(not vim.inspect({ e.raw, e.d }):find('someone@example.com', 1, true), e.kind .. ' leaked the email')

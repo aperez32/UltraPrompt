@@ -71,18 +71,20 @@ end
 function M.open(info)
   local sessions = require('up.sessions')
   local a = agents.get(info.agent)
-  if sessions.by_id[info.id] then
+  local open = sessions.on_conversation(info.id)
+  if open then
     -- open already, maybe in another window: go there
-    local _, wi = require('up.windows').of_session(info.id)
+    local _, wi = require('up.windows').of_session(open.id)
     if wi then require('up.windows').switch(wi) end
-    if sessions.index(sessions.by_id[info.id]) then sessions.switch(sessions.index(sessions.by_id[info.id])) end
-    return sessions.by_id[info.id]
+    if sessions.index(open) then sessions.switch(sessions.index(open)) end
+    return open
   end
   if not a then
     vim.notify('ultraprompt: unknown agent ' .. tostring(info.agent), vim.log.levels.ERROR)
     return nil
   end
-  if M.in_use(info.id, a.name) then
+  -- (a card that started on it but has moved on still has the id on its command line)
+  if not sessions.by_id[info.id] and M.in_use(info.id, a.name) then
     vim.notify(string.format('ultraprompt: that session is still open in another %s process; close it there first', a.bin), vim.log.levels.ERROR)
     return nil
   end

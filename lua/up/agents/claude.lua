@@ -13,8 +13,9 @@
 --   store   transcripts in ~/.claude/projects/<dir>/<id>.jsonl, resumed with
 --           `claude --resume <id>` (the id stays the same).
 --
--- We choose each session's id (`--session-id`), and every hook payload
--- carries it as session_id, so hooks go straight to /hook with no normalizing.
+-- We choose each session's id (`--session-id`), but /resume and /clear move
+-- the same process to another one. So hooks and the status line also send the
+-- card's id (x-up-session, from $UP_SESSION); up.telemetry files by that.
 
 local uv = vim.uv
 local M = { name = 'claude', label = 'Claude Code', bin = 'claude' }
@@ -87,18 +88,19 @@ function M.settings(version)
   require('up.telemetry').start()
   local hooks = {}
   local post = string.format(
-    [[curl -s --max-time 3 -H "x-up-token: $UP_TOKEN" --data-binary @- %s >/dev/null 2>&1 || true]], server.url('/hook'))
+    [[curl -s --max-time 3 -H "x-up-token: $UP_TOKEN" -H "x-up-session: $UP_SESSION" --data-binary @- %s >/dev/null 2>&1 || true]], server.url('/hook'))
   for _, ev in ipairs(M.event_list(version)) do
     local hook = COMMAND_ONLY[ev] and { type = 'command', command = post, async = true, timeout = 5 } or {
       type = 'http', url = server.url('/hook'), timeout = 3,
-      headers = { ['x-up-token'] = '$UP_TOKEN' }, allowedEnvVars = { 'UP_TOKEN' },
+      headers = { ['x-up-token'] = '$UP_TOKEN', ['x-up-session'] = '$UP_SESSION' },
+      allowedEnvVars = { 'UP_TOKEN', 'UP_SESSION' },
     }
     local entry = { hooks = { hook } }
     if TOOL_EVENTS[ev] then entry.matcher = '*' end
     hooks[ev] = { entry }
   end
   local status = string.format(
-    [[curl -s --max-time 2 -H "x-up-token: $UP_TOKEN" --data-binary @- %s 2>/dev/null || true]], server.url('/status'))
+    [[curl -s --max-time 2 -H "x-up-token: $UP_TOKEN" -H "x-up-session: $UP_SESSION" --data-binary @- %s 2>/dev/null || true]], server.url('/status'))
   return vim.json.encode({ hooks = hooks, statusLine = { type = 'command', command = status, padding = 0 } })
 end
 

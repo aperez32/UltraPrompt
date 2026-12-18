@@ -243,7 +243,15 @@ H.StopFailure = function(s, e)
   events.emit({ src = 'up', sid = s.sid, kind = 'up.turn_failed', d = vim.tbl_extend('force', t or {}, { error = e.d.error or e.d.reason }) })
 end
 H.Interrupt = function(s) add(s, 'interrupts'); end_turn(s); set_state(s, 'idle') end
-H.SessionEnd = function(s) set_state(s, 'exited') end
+-- The conversation ended, not always the program: /resume and /clear move on to
+-- another one in the same process. A card is 'exited' when its process is
+-- (sessions.lua's on_exit); without a live one, take the event's word for it.
+H.SessionEnd = function(s)
+  local card = require('up.sessions').by_id[s.sid]
+  if not card or card.exited then return set_state(s, 'exited') end
+  s.turn, s.tool, s.pending, s.wait_start = nil, nil, {}, nil
+  if s.state ~= 'idle' then set_state(s, 'idle') end
+end
 
 -- OpenTelemetry events
 H.api_request = function(s, e)

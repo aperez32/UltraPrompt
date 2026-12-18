@@ -101,8 +101,8 @@ function M.setup(opts)
   require('up.game').setup()
 
   -- what the agent shows in its own status line
-  telemetry.status_text = function(p)
-    local rec = stats.sessions[p.session_id]
+  telemetry.status_text = function(p, sid)
+    local rec = stats.sessions[sid or p.session_id]
     local b = rec and rec.b or stats.bucket()
     local t = stats.today()
     return string.format('ULTRAPROMPT ▸ %d tools ✗%d · +%d −%d · today %d prompts $%.2f', b.tools, b.tool_fail, b.added, b.removed, t.prompts, t.cost)

@@ -162,7 +162,13 @@ T.test('copilot: recorded hooks through the static plugin become stats (busy, ne
   local s = sessions.new({ agent = 'copilot', bin = bin, cwd = tmp, name = 'cp', env = { FAKE_RECORDED = tmp .. '/recorded.json' } })
   sid = s.id
   T.eq(s.agent, 'copilot', 'session knows its agent')
-  T.wait(15000, function() return stats.sessions[sid] and stats.sessions[sid].state == 'exited' end, 'all hooks arrived')
+  local ended = false
+  local on_end = events.on('SessionEnd', function(e) if e.sid == sid then ended = true end end)
+  T.wait(15000, function() return ended and stats.sessions[sid].state == 'idle' end, 'all hooks arrived')
+  events.off('SessionEnd', on_end)
+  -- the conversation ended but the program still runs (/resume, /clear): not exited until it is
+  vim.fn.jobstop(s.job)
+  T.wait(3000, function() return stats.sessions[sid].state == 'exited' end, 'exited with its process')
   events.off('up.state', on_state)
   local b = stats.sessions[sid].b
   T.eq(b.prompts, 3, 'prompts'); T.eq(b.turns, 3, 'turns')
@@ -172,7 +178,7 @@ T.test('copilot: recorded hooks through the static plugin become stats (busy, ne
   T.eq(b.files, 1, 'one file touched')
   T.eq(b.by_tool.Write and b.by_tool.Write.n, 1, 'Add File -> Write')
   T.eq(b.by_tool.Edit and b.by_tool.Edit.n, 1, 'Update File -> Edit')
-  T.eq(table.concat(states, ' '), 'busy waiting busy done busy done busy done exited', 'state sequence')
+  T.eq(table.concat(states, ' '), 'busy waiting busy done busy done busy done idle exited', 'state sequence')
   T.note('states: %s', table.concat(states, ' '))
   fresh()
 end)

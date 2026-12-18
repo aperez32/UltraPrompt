@@ -1378,6 +1378,70 @@ T.test('agents: another CLI plugs in through an adapter (command, env, hook shim
   agents.order = vim.tbl_filter(function(x) return x ~= 'mock' end, agents.order)
 end)
 
+T.test('telemetry: /resume and /clear inside Claude Code keep the card alive, on its new conversation', function()
+  local sessions, stats, events, app, resume, telemetry =
+    require('up.sessions'), require('up.stats'), require('up.events'), require('up.app'), require('up.resume'), require('up.telemetry')
+  stats.setup()
+  telemetry.start()
+  fresh()
+  -- Claude's settings send the card's id with hooks and the status line
+  local st = vim.json.decode(require('up.agents.claude').settings('2.1.352'))
+  local h = st.hooks.PreToolUse[1].hooks[1]
+  T.eq(h.headers['x-up-session'], '$UP_SESSION', 'http hooks')
+  assert(vim.tbl_contains(h.allowedEnvVars, 'UP_SESSION'), 'allowed to expand')
+  assert(st.hooks.SessionStart[1].hooks[1].command:find('x-up-session: $UP_SESSION', 1, true), 'command hooks')
+  assert(st.statusLine.command:find('x-up-session: $UP_SESSION', 1, true), 'status line')
+  local s = sessions.new({ name = 'resumer', cmd = { 'sh', '-c', 'exec cat' } })
+  local rec, old, new = stats.sessions[s.id], s.id, '99999999-8888-4777-8666-555555555555'
+  -- through the real server, the way Claude posts them
+  local server = require('up.server')
+  local n = 0
+  local count = events.on('*', function(e) if e.src == 'hook' or e.src == 'otel' then n = n + 1 end end)
+  local function send(path, body, card)
+    local want = n + 1
+    T.sh(string.format([[curl -s -o /dev/null -H "x-up-token: $TOK" %s --data-binary @- %s <<'JSON'
+%s
+JSON]], card and ('-H "x-up-session: ' .. card .. '"') or '', server.url(path), vim.json.encode(body)), { TOK = server.token })
+    T.wait(2000, function() return n >= want end, 'event in')
+  end
+  local function hook(kind, sid, p) send('/hook', vim.tbl_extend('force', { hook_event_name = kind, session_id = sid }, p or {}), old) end
+  hook('SessionStart', old, { source = 'startup' })
+  hook('SessionEnd', old, { reason = 'resume' })
+  assert(rec.state ~= 'exited', 'still running: ' .. rec.state)
+  hook('SessionStart', new, { source = 'resume' })
+  hook('UserPromptSubmit', new, { prompt = 'carry on' })
+  T.eq(rec.state, 'busy', 'hooks of the resumed conversation reach the card')
+  T.eq(rec.b.prompts, 1, 'prompt counted on the card')
+  T.eq(stats.sessions[new], nil, 'no ghost session')
+  T.eq(s.native, new, 'knows its conversation')
+  -- a late SessionEnd for the old one doesn't move it back
+  hook('SessionEnd', old, { reason = 'resume' })
+  T.eq(s.native, new, 'late SessionEnd')
+  -- OpenTelemetry only carries Claude's id
+  send('/v1/logs', { resourceLogs = { { resource = { attributes = {} }, scopeLogs = { { logRecords = { { attributes = {
+    { key = 'event.name', value = { stringValue = 'api_request' } }, { key = 'session.id', value = { stringValue = new } },
+    { key = 'cost_usd', value = { doubleValue = 0.5 } } } } } } } } } })
+  T.eq(rec.b.cost, 0.5, 'cost lands on the card')
+  -- a restart brings back the conversation it is on now
+  local orig_find, orig_new = resume.find, sessions.new
+  resume.find = function() return '/transcript' end
+  s.agent = 'claude'
+  local snap = app.snapshot()
+  T.eq(snap[1].id, new, 'saved with the new id')
+  T.eq(resume.open({ id = new, cwd = '/tmp' }), s, 'resuming the new one goes to this card')
+  -- the conversation it left can be opened next to it, on a card of its own
+  sessions.new = function(o) return orig_new({ resume = o.resume, name = o.name, cwd = o.cwd, cmd = { 'sh', '-c', 'exec cat' } }) end
+  local s2 = resume.open({ id = old, cwd = '/tmp' })
+  sessions.new, resume.find = orig_new, orig_find
+  assert(s2 and s2 ~= s and s2.id ~= s.id, 'a second card')
+  T.eq(s2.native, old, 'on the old conversation')
+  -- the process really ending is what makes a card exited
+  vim.fn.jobstop(s.job)
+  T.wait(2000, function() return rec.state == 'exited' end, 'exited with its process')
+  events.off('*', count)
+  fresh()
+end)
+
 T.test('telemetry: OTLP logs and metrics are decoded (cumulative -> deltas)', function()
   local stats = require('up.stats')
   stats.setup()
@@ -1775,7 +1839,7 @@ T.test('reaper: survivors are ended after Neovim is killed with kill -9', functi
   local t0 = uv.now()
   T.wait(8000, function() return not running() end, 'watchdog to end the child')
   T.note('child ended %.1fs after kill -9 (TERM ignored, so KILL after 2s)', (uv.now() - t0) / 1000)
-  assert(not uv.fs_stat(rec), 'record removed')
+  T.wait(2000, function() return not uv.fs_stat(rec) end, 'record removed') -- right after the kill
 end)
 
 T.test('reaper: startup sweep ends processes recorded by a dead instance', function()

@@ -73,9 +73,9 @@ function M.snapshot()
     local cur = front and sessions.cur or w.state.cur
     for i, s in ipairs(list) do
       local a = agents.of(s)
-      if a and a.store and not s.exited and require('up.resume').find(s.id, a.name) then
+      if a and a.store and not s.exited and require('up.resume').find(s.native or s.id, a.name) then
         -- window: which one it was in (win 1 = the one ULTRAPROMPT starts in)
-        out[#out + 1] = { id = s.id, agent = a.name, cwd = s.cwd, name = s.name, current = i == cur,
+        out[#out + 1] = { id = s.native or s.id, agent = a.name, cwd = s.cwd, name = s.name, current = i == cur,
           win = wi, window = w.name, window_cwd = w.cwd, front = front }
       end
     end
@@ -119,7 +119,7 @@ function M.resume_all(list, what)
       M.restored = n
       return
     end
-    if sessions.by_id[x.id] then already = already + 1; return open(i + 1, 0) end -- already open here
+    if sessions.on_conversation(x.id) then already = already + 1; return open(i + 1, 0) end -- already open here
     local agent = x.agent or require('up.agents').DEFAULT
     if not resume.find(x.id, agent) then empty = empty + 1; return open(i + 1, 0) end -- never got a prompt: nothing to resume
     -- into its window: win 1 is the one we start in, the others by folder (opened if needed)
