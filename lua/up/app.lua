@@ -22,7 +22,10 @@ function M.restart_file() return vim.fn.stdpath('state') .. '/restart.json' end
 -- sessions still working: { names }
 function M.busy()
   local stats, out = require('up.stats'), {}
-  for _, s in ipairs(require('up.sessions').list) do
+  -- every window's sessions (quitting ends them all)
+  local all = vim.tbl_map(function(x) return x.s end, require('up.windows').all_sessions())
+  if #all == 0 then all = require('up.sessions').list end
+  for _, s in ipairs(all) do
     local rec = stats.sessions[s.id]
     if not s.exited and rec and (rec.state == 'busy' or rec.state == 'waiting') then out[#out + 1] = s.name end
   end
@@ -61,12 +64,20 @@ end
 -- The agent sessions to bring back after a restart: those whose agent keeps
 -- sessions we can resume (fake agents and other programs are left out).
 function M.snapshot()
-  local sessions, agents = require('up.sessions'), require('up.agents')
+  local sessions, agents, windows = require('up.sessions'), require('up.agents'), require('up.windows')
   local out = {}
-  for i, s in ipairs(sessions.list) do
-    local a = agents.of(s)
-    if a and a.store and not s.exited and require('up.resume').find(s.id, a.name) then
-      out[#out + 1] = { id = s.id, agent = a.name, cwd = s.cwd, name = s.name, current = i == sessions.cur }
+  local wins = #windows.list > 0 and windows.list or { { state = {} } }
+  for wi, w in ipairs(wins) do
+    local front = #windows.list == 0 or wi == windows.cur
+    local list = front and sessions.list or w.state.list or {}
+    local cur = front and sessions.cur or w.state.cur
+    for i, s in ipairs(list) do
+      local a = agents.of(s)
+      if a and a.store and not s.exited and require('up.resume').find(s.id, a.name) then
+        -- window: which one it was in (win 1 = the one ULTRAPROMPT starts in)
+        out[#out + 1] = { id = s.id, agent = a.name, cwd = s.cwd, name = s.name, current = i == cur,
+          win = wi, window = w.name, window_cwd = w.cwd, front = front }
+      end
     end
   end
   return out
@@ -89,7 +100,7 @@ end
 -- what: 'restarted' | 'continued' (for the toast)
 function M.resume_all(list, what)
   local resume, sessions = require('up.resume'), require('up.sessions')
-  local n, cur, already, empty = 0, nil, 0, 0
+  local n, cur, cur_win, already, empty = 0, nil, nil, 0, 0
   M.restored = nil
   M.restoring_workspace = true -- don't record a half-restored set
   local function open(i, tries)
@@ -97,7 +108,9 @@ function M.resume_all(list, what)
     if not x then
       M.restoring_workspace = false
       M.save_workspace({ keep_if_empty = true })
-      if cur then sessions.switch(sessions.index(cur)) end
+      -- back to the window and session you were looking at
+      if cur_win then require('up.windows').switch(cur_win) end
+      if cur and sessions.index(cur) then sessions.switch(sessions.index(cur)) end
       local banner = require('up.banner')
       if n > 0 then banner.toast(string.format('%s · %d session%s back', what, n, n == 1 and '' or 's'), { kind = 'info' })
       elseif already > 0 and already + empty == #list then banner.toast('everything from last time is already open', { kind = 'info' })
@@ -109,13 +122,25 @@ function M.resume_all(list, what)
     if sessions.by_id[x.id] then already = already + 1; return open(i + 1, 0) end -- already open here
     local agent = x.agent or require('up.agents').DEFAULT
     if not resume.find(x.id, agent) then empty = empty + 1; return open(i + 1, 0) end -- never got a prompt: nothing to resume
+    -- into its window: win 1 is the one we start in, the others by folder (opened if needed)
+    local windows = require('up.windows')
+    if x.win and x.win > 1 and x.window_cwd then
+      local target
+      for wi, w in ipairs(windows.list) do if wi > 1 and w.cwd == x.window_cwd then target = wi end end
+      if target then windows.switch(target) elseif not windows.new(x.window_cwd, x.window) then return open(i + 1, 0) end
+    elseif windows.cur ~= 1 and #windows.list > 0 then
+      windows.switch(1)
+    end
     if resume.in_use(x.id, agent) and tries < 12 then
       return vim.defer_fn(function() open(i, tries + 1) end, 500)
     end
     local s = resume.open({ id = x.id, agent = agent, cwd = x.cwd, title = x.name })
     if s then
       n = n + 1
-      if x.current then cur = s end
+      if x.current then
+        local _, wi = require('up.windows').of_session(s.id)
+        if x.front or not cur then cur, cur_win = s, wi end
+      end
     end
     open(i + 1, 0)
   end

@@ -624,16 +624,22 @@ T.test('game: the Elder Spiral answers impatience and shouting (not the psychic)
   psychic.blackout = function() psy = psy + 1 end
   local hc, bc = game.HANDS_CHANCE, game.BLACKOUT_CHANCE
   game.HANDS_CHANCE, game.BLACKOUT_CHANCE = 1, 1
-  events.emit({ src = 'up', sid = 'spiral-1', kind = 'up.watched_pot', d = { n = 3 } })
-  T.wait(1000, function() return #said == 1 end, 'the Spiral on a watched pot')
-  assert(vim.tbl_contains(galaxy.WATCH_LINES, said[1]), said[1])
-  local p = { hook_event_name = 'UserPromptSubmit', session_id = 'spiral-1', prompt = 'WHY IS THIS STILL BROKEN' }
-  events.emit({ src = 'hook', sid = 'spiral-1', kind = 'UserPromptSubmit', d = events.slim_hook(p), raw = p })
-  T.wait(7000, function() return #said == 2 end, 'the Spiral after shouting (after the wingman, if a level-up sent him)')
-  assert(vim.tbl_contains(galaxy.SHOUT_LINES, said[2]), said[2])
-  T.eq(psy, 0, 'the psychic stays out of both')
+  -- restore the stubs even when a check fails: later tests (the demo) need the real gags
+  local ok, err = pcall(function()
+    -- the psychic test shouts too ('WHY IS THIS STILL BROKEN'): its turn used the cooldowns
+    game.reset_cooldown('spiral_watch', 'spiral_shout')
+    events.emit({ src = 'up', sid = 'spiral-1', kind = 'up.watched_pot', d = { n = 3 } })
+    T.wait(1000, function() return #said == 1 end, 'the Spiral on a watched pot')
+    assert(vim.tbl_contains(galaxy.WATCH_LINES, said[1]), said[1])
+    local p = { hook_event_name = 'UserPromptSubmit', session_id = 'spiral-1', prompt = 'WHY IS THIS STILL BROKEN' }
+    events.emit({ src = 'hook', sid = 'spiral-1', kind = 'UserPromptSubmit', d = events.slim_hook(p), raw = p })
+    T.wait(7000, function() return #said == 2 end, 'the Spiral after shouting (after the wingman, if a level-up sent him)')
+    assert(vim.tbl_contains(galaxy.SHOUT_LINES, said[2]), said[2])
+    T.eq(psy, 0, 'the psychic stays out of both')
+  end)
   game.HANDS_CHANCE, game.BLACKOUT_CHANCE = hc, bc
   galaxy.speak, psychic.hands, psychic.blackout = orig_speak, orig_hands, orig_black
+  assert(ok, err)
 end)
 
 T.test('game: slacking (nothing running, nothing sent) gets a toast, then DAEMON, then the Elder Spiral', function()
@@ -1122,6 +1128,92 @@ T.test('update: versions compare, a newer release toasts once a day, source chec
   vim.env.UP_NO_UPDATE_CHECK = nil
   banner.toast, update.fetch_latest, update.current = orig_toast, orig_fetch, orig_current
   os.remove(vim.fn.stdpath('state') .. '/update.json')
+end)
+
+T.test('windows: one project each, flip, the strip, save and restore, news and combos across windows', function()
+  local windows, sessions, stats, events, game, news, app, resume =
+    require('up.windows'), require('up.sessions'), require('up.stats'), require('up.events'), require('up.game'),
+    require('up.news'), require('up.app'), require('up.resume')
+  fresh()
+  T.eq(#windows.list, 1, 'one window to start')
+  sessions.open_sidebar()
+  local a = sessions.new({ name = 'here', cmd = { 'sh', '-c', 'exec cat' } })
+  local dir = vim.fn.tempname()
+  vim.fn.mkdir(dir, 'p')
+  local w2 = windows.new(dir, 'blog')
+  T.eq(windows.cur, 2, 'new window in front')
+  T.eq(#sessions.list, 0, 'its own (empty) session list')
+  assert(sessions.sidebar_open(), 'its own sidebar')
+  T.eq(vim.fn.resolve(vim.fn.getcwd()), vim.fn.resolve(dir), 'tab-local folder: new agents start in the project')
+  local b = sessions.new({ name = 'there', cmd = { 'sh', '-c', 'exec cat' } })
+  windows.prev()
+  T.eq(windows.cur, 1, 'Alt-h back')
+  T.eq(sessions.list[1].name, 'here', 'first window sessions back')
+  T.eq(select(2, windows.of_session(b.id)), 2, 'found across windows')
+  T.eq(#windows.all_sessions(), 2, 'all sessions')
+  stats.set_state(stats.session(b.id), 'waiting')
+  local strip = windows.strip()
+  assert(strip:find('2 blog', 1, true) and strip:find('‼1', 1, true), strip)
+  -- an agent in the other window: the news crawl, not for this one
+  local pushed = {}
+  local orig_push = news.push
+  news.push = function(h) pushed[#pushed + 1] = h end
+  events.emit({ src = 'up', sid = b.id, kind = 'up.turn_done', d = {} })
+  -- (the 'needs you' above makes the news too: rules run on the next tick)
+  T.wait(1000, function() return #pushed >= 1 end, 'news about the other window')
+  for _, h in ipairs(pushed) do assert(h:find('blog', 1, true), h) end
+  local n = #pushed
+  events.emit({ src = 'up', sid = a.id, kind = 'up.turn_done', d = {} })
+  T.sleep(200)
+  T.eq(#pushed, n, 'no news about the window you are in')
+  -- two windows finished within seconds: a crossover; both busy: an empire
+  T.wait(1000, function() return vim.tbl_contains(game.log, 'crossover') end, 'CROSSOVER EPISODE')
+  stats.set_state(stats.session(a.id), 'busy')
+  stats.set_state(stats.session(b.id), 'busy')
+  T.wait(1000, function() return vim.tbl_contains(game.log, 'empire') end, 'EMPIRE')
+  -- nothing running anywhere: GHOST TOWN instead of the slack toast
+  stats.set_state(stats.session(a.id), 'idle')
+  stats.set_state(stats.session(b.id), 'idle')
+  game.slack_reset()
+  T.eq(game.slack_tick(vim.uv.now() + game.SLACK_MS[1]), 1, 'slack step 1')
+  T.eq(game.log[#game.log], 'ghost_town', 'GHOST TOWN with two windows')
+  news.push = orig_push
+  -- save: every window's sessions, with their window
+  local orig_find = resume.find
+  resume.find = function() return '/transcript' end
+  a.agent, b.agent = 'claude', 'claude' -- resumable for the snapshot
+  local snap = app.snapshot()
+  T.eq(#snap, 2, 'both windows saved')
+  local by_name = {}
+  for _, x in ipairs(snap) do by_name[x.name] = x end
+  T.eq(by_name.here.win, 1, 'first window')
+  T.eq(by_name.there.win, 2, 'second window')
+  T.eq(by_name.there.window_cwd, w2.cwd, 'with its folder')
+  -- restore: the second window comes back (by folder) with its session
+  windows.switch(2)
+  windows.close()
+  T.eq(#windows.list, 1, 'closed')
+  local orig_open = resume.open
+  local opened = {}
+  resume.open = function(info)
+    opened[#opened + 1] = { id = info.id, win = windows.cur }
+    return sessions.new({ name = info.title, cmd = { 'sh', '-c', 'exec cat' } })
+  end
+  sessions.close_all()
+  sessions.list, sessions.cur, sessions.by_id = {}, 0, {}
+  app.resume_all(snap, 'continued')
+  T.wait(3000, function() return app.restored ~= nil end, 'restored')
+  T.eq(#windows.list, 2, 'the second window is back')
+  T.eq(windows.list[2].cwd, w2.cwd, 'for the same folder')
+  local wins = {}
+  for _, o in ipairs(opened) do wins[o.id] = o.win end
+  T.eq(wins[a.id], 1, 'here: first window')
+  T.eq(wins[b.id], 2, 'there: second window')
+  resume.open, resume.find = orig_open, orig_find
+  -- tidy: back to one window
+  windows.switch(2)
+  windows.close()
+  fresh()
 end)
 
 T.test('menu: the floating picker moves with j/k, picks with Enter or a number, cancels with Esc', function()

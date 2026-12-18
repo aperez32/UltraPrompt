@@ -10,7 +10,9 @@ function M.setup(opts)
   vim.o.laststatus = 3
   vim.o.showmode = false
   vim.o.shortmess = vim.o.shortmess .. 'I'
-  vim.o.statusline = [[ ULTRAPROMPT ▸ %{get(b:, 'up_name', expand('%:t'))}%=Alt-n new · Alt-x close · Alt-j/k switch · Alt-s stats · Alt-e subagents · Alt-a achievements · Alt-r restart · Alt-q quit ]]
+  -- bottom left: the other windows (when there are any), then this one
+  -- (%< : when it doesn't fit, the hints on the right give way, not the strip)
+  vim.o.statusline = [[%{%v:lua.require'up.windows'.strip()%} ULTRAPROMPT ▸ %{get(b:, 'up_name', expand('%:t'))} %<%=Alt-n new · Alt-j/k session · Alt-h/l window · Alt-w windows · Alt-s stats · Alt-a achievements · Alt-q quit ]]
 
   local sessions = require('up.sessions')
   local telemetry = require('up.telemetry')
@@ -23,6 +25,7 @@ function M.setup(opts)
   require('up.movers').setup()
   require('up.human').setup()
   require('up.subagents').setup()
+  require('up.windows').setup() -- one project per window (tab page)
   -- pickers (startup, Alt-n, :UpResume) open as a floating menu in our colors
   vim.ui.select = require('up.menu').select
   -- what the installed agent CLIs support (e.g. Claude Code's hook events by
@@ -60,6 +63,19 @@ function M.setup(opts)
     if s then require('up.subagents').toggle(s.id) end
   end
   map({ 'n', 't' }, '<A-e>', toggle_subagents, { desc = "expand / collapse the current session's subagents" })
+  -- windows: one project each. Alt-h / Alt-l flip (Alt-[ and Alt-] would
+  -- collide with the escape codes terminals send), Alt-w picks or opens one
+  local windows = require('up.windows')
+  map({ 'n', 't' }, '<A-l>', function() windows.next() end, { desc = 'next window (project)' })
+  map({ 'n', 't' }, '<A-h>', function() windows.prev() end, { desc = 'previous window (project)' })
+  map({ 'n', 't' }, '<A-w>', function() windows.pick() end, { desc = 'windows: switch, or open one for a project folder' })
+  vim.api.nvim_create_user_command('UpWindow', function(a)
+    if a.args == '' then return windows.pick() end
+    if windows.new(a.args) then require('up').new_session() end
+  end, { nargs = '?', complete = 'dir', desc = 'open a window for a project folder (no folder: the picker)' })
+  vim.api.nvim_create_user_command('UpWindowClose', function()
+    if not windows.close() then vim.notify('ultraprompt: the last window stays', vim.log.levels.INFO) end
+  end, { desc = "close this window and its sessions (they can be resumed)" })
   -- Alt-n asks which installed agent to start (or opens the one you used last
   -- after "don't ask again"); Alt-Shift-n always asks
   local function new_session(opts)

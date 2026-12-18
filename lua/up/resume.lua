@@ -72,7 +72,10 @@ function M.open(info)
   local sessions = require('up.sessions')
   local a = agents.get(info.agent)
   if sessions.by_id[info.id] then
-    sessions.switch(sessions.index(sessions.by_id[info.id]))
+    -- open already, maybe in another window: go there
+    local _, wi = require('up.windows').of_session(info.id)
+    if wi then require('up.windows').switch(wi) end
+    if sessions.index(sessions.by_id[info.id]) then sessions.switch(sessions.index(sessions.by_id[info.id])) end
     return sessions.by_id[info.id]
   end
   if not a then

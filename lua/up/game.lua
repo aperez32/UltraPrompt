@@ -25,6 +25,11 @@ local function ok(key, gap)
   return true
 end
 
+-- forget cooldowns (tests: an earlier test may have used one up)
+function M.reset_cooldown(...)
+  for _, key in ipairs({ ... }) do last[key] = nil end
+end
+
 -- every reaction goes through here, so tests (and later tuning) can see what fired
 local function fire(name, fn)
   M.fired[name] = (M.fired[name] or 0) + 1
@@ -186,7 +191,8 @@ local function prompt_rules(e, raw)
   if #letters >= 8 and #caps / #letters > 0.6 or text:lower():find('wtf') then
     fire('rage_prompt', function() juice.impact('#ff0033'); juice.popup_session(e.sid, 'CALM DOWN', 'bad') end)
     -- now and then the Elder Spiral answers from the void (at most every few hours)
-    if math.random() < M.BLACKOUT_CHANCE and stage_free() and ok('spiral_shout', 4 * 3600000) then
+    -- no free-stage check here: a level-up's wingman may be flying; when_free waits for him
+    if math.random() < M.BLACKOUT_CHANCE and ok('spiral_shout', 4 * 3600000) then
       vim.defer_fn(function()
         local galaxy = require('up.galaxy')
         -- a level-up may have just launched the wingman: wait for the stage
@@ -708,7 +714,14 @@ function M.slack_tick(now)
   slack.step = nxt
   local n = #require('up.sessions').list
   local mins = math.floor(idle / 60000)
-  if nxt == 1 then
+  local windows = require('up.windows')
+  if #windows.list >= 2 then n = #windows.all_sessions() end
+  if nxt == 1 and #windows.list >= 2 then
+    -- several windows, nothing running in any of them
+    fire('ghost_town', function()
+      big('GHOST TOWN', string.format('%d windows · nothing running for %d min', #windows.list, mins), 'thud', 2200, 3, 'drop', 'bad')
+    end)
+  elseif nxt == 1 then
     fire('slack', function()
       banner.toast(string.format('agents idle · %d min · Alt-n starts another', mins), { kind = 'warn', ms = 6000 })
       sound.play('blip')
@@ -727,6 +740,69 @@ function M.slack_tick(now)
     when_free(function() fire('slack_spiral', function() galaxy.speak({ pick(galaxy.IDLE_LINES) }) end) end)
   end
   return nxt
+end
+
+-- ---- across windows ---------------------------------------------------------------------
+--
+-- Agents in the windows you're not looking at make the news (a BREAKING NEWS
+-- crawl), and windows play off each other: two finishing together is a
+-- CROSSOVER EPISODE, every window working is an EMPIRE (and every window
+-- idle, a GHOST TOWN: see slack).
+M.CROSSOVER_MS = 20000
+local last_done_in = {} -- window -> when one of its agents last finished
+
+local function other_window(sid)
+  local windows = require('up.windows')
+  if #windows.list < 2 then return nil end
+  local w = windows.of_session(sid)
+  if w and w ~= windows.current() then return w end
+end
+
+local function cross_news(kind)
+  return function(e)
+    if require('up.demo').running() then return end
+    if kind == 'waiting' and (e.d or {}).state ~= 'waiting' then return end
+    local w = other_window(e.sid)
+    if w and ok('news_' .. kind .. tostring(e.sid), 8000) then
+      fire('breaking_news', function() require('up.news').push(require('up.news').headline(kind, w.name)) end)
+    end
+  end
+end
+
+local function crossover(e)
+  local windows = require('up.windows')
+  if #windows.list < 2 or require('up.demo').running() then return end
+  local w = windows.of_session(e.sid)
+  if not w then return end
+  local now = uv.now()
+  for other, t in pairs(last_done_in) do
+    if other ~= w and now - t <= M.CROSSOVER_MS and ok('crossover', 5 * 60000) then
+      fire('crossover', function()
+        big('CROSSOVER EPISODE', other.name .. ' × ' .. w.name .. ' · both done', 'jackpot', 2400, 3, 'zoom', 'gold')
+        juice.coins({ n = 40 })
+      end)
+      break
+    end
+  end
+  last_done_in[w] = now
+end
+
+local function empire(e)
+  if (e.d or {}).state ~= 'busy' then return end
+  local windows = require('up.windows')
+  if #windows.list < 2 or require('up.demo').running() then return end
+  local working = 0
+  for _, w in ipairs(windows.list) do
+    local c = windows.counts(w)
+    if c.busy == 0 then return end
+    working = working + c.busy
+  end
+  if ok('empire', 20 * 60000) then
+    fire('empire', function()
+      big('EMPIRE', string.format('%d windows · %d agents working at once', #windows.list, working), 'streak', 2200, 3, 'stamp', 'gold')
+      juice.burst({ n = 50 })
+    end)
+  end
 end
 
 function M.setup()
@@ -783,6 +859,11 @@ function M.setup()
   on('up.ping_pong', ping_pong)
   on('up.grand_tour', grand_tour)
   on('up.watched_pot', watched_pot)
+  on('up.turn_done', cross_news('done'))
+  on('up.turn_failed', cross_news('failed'))
+  on('up.state', cross_news('waiting'))
+  on('up.turn_done', crossover)
+  on('up.state', empire)
   on('up.typing', typing)
   on('up.esc_spam', esc_spam)
   on('up.backspace', backspace)

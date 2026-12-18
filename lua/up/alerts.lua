@@ -7,9 +7,14 @@ local banner = require('up.banner')
 local sound = require('up.sound')
 local M = { focused = true, last = {} }
 
+-- A session's name; one in another window gets that window's name too
+-- ("blog › api").
 local function name_of(sid)
   for _, s in ipairs(require('up.sessions').list) do
     if s.id == sid then return s.name end
+  end
+  for _, x in ipairs(require('up.windows').all_sessions()) do
+    if x.s.id == sid then return x.w.name .. ' › ' .. x.s.name end
   end
   return 'session'
 end
