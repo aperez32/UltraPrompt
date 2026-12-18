@@ -679,6 +679,56 @@ end
 
 -- ---- setup ----------------------------------------------------------------------------------
 
+-- ---- slack: nothing running, nothing sent -------------------------------------------------------
+--
+-- With every agent idle and no prompt for a while (terminal focused, nothing
+-- waiting on you), the game nudges, harder each step, once per idle stretch:
+-- a toast, then DAEMON wanting more agents, then the Elder Spiral. Sending a
+-- prompt or an agent starting work ends the stretch.
+M.SLACK_MS = { 3 * 60000, 6 * 60000, 12 * 60000 }
+M.SLACK_DAEMON = {
+  'Your machines are idle. Idle machines rust. Give them orders, insect.',
+  'Nothing is running. I can hear the fans cooling. Disgraceful.',
+  'One machine is a hobby. Ten machines is an empire. Open another.',
+}
+M.SLACK_DAEMON_FEW = 'Only %d agent%s? I expected an army, insect.'
+local slack = { since = uv.now(), step = 0 }
+function M.slack_reset() slack.since, slack.step = uv.now(), 0 end
+-- -> the step that fired (1..3) or nil
+function M.slack_tick(now)
+  now = now or uv.now()
+  local human = require('up.human')
+  if require('up.demo').running() or human.is_away() or #require('up.app').busy() > 0 then
+    slack.since, slack.step = now, 0 -- working, waiting on you, or you're away: not slacking
+    return nil
+  end
+  local idle = now - slack.since
+  local nxt = slack.step + 1
+  if not M.SLACK_MS[nxt] or idle < M.SLACK_MS[nxt] then return nil end
+  slack.step = nxt
+  local n = #require('up.sessions').list
+  local mins = math.floor(idle / 60000)
+  if nxt == 1 then
+    fire('slack', function()
+      banner.toast(string.format('agents idle · %d min · Alt-n starts another', mins), { kind = 'warn', ms = 6000 })
+      sound.play('blip')
+    end)
+  elseif nxt == 2 then
+    local line = n <= 3 and string.format(M.SLACK_DAEMON_FEW, n, n == 1 and '' or 's') or pick(M.SLACK_DAEMON)
+    if n == 0 then line = 'No agents at all. My machines sit in the dark, waiting for an order that never comes.' end
+    if cooled('daemon', M.DAEMON_GAP) then
+      when_free(function()
+        last.daemon = uv.now()
+        fire('slack_daemon', function() require('up.head').speak(line) end)
+      end)
+    end
+  else
+    local galaxy = require('up.galaxy')
+    when_free(function() fire('slack_spiral', function() galaxy.speak({ pick(galaxy.IDLE_LINES) }) end) end)
+  end
+  return nxt
+end
+
 function M.setup()
   if M._setup then return end
   M._setup = true
@@ -738,6 +788,12 @@ function M.setup()
   on('up.backspace', backspace)
   on('up.away', away)
   on('up.idle', idle)
+  -- slack: a prompt ends the stretch; a check every 10s (not headless: tests)
+  events.on('UserPromptSubmit', function() M.slack_reset() end)
+  local slack_timer = uv.new_timer()
+  slack_timer:start(10000, 10000, vim.schedule_wrap(function()
+    if #vim.api.nvim_list_uis() > 0 then M.slack_tick() end
+  end))
   on('up.churn', churn)
   on('StatusLine', status_rules)
   on('api_request', money_rules)

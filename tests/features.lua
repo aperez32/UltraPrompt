@@ -636,6 +636,42 @@ T.test('game: the Elder Spiral answers impatience and shouting (not the psychic)
   galaxy.speak, psychic.hands, psychic.blackout = orig_speak, orig_hands, orig_black
 end)
 
+T.test('game: slacking (nothing running, nothing sent) gets a toast, then DAEMON, then the Elder Spiral', function()
+  local game, head, galaxy, sessions, stats = require('up.game'), require('up.head'), require('up.galaxy'), require('up.sessions'), require('up.stats')
+  fresh()
+  T.wait(5000, function() return game.stage_free() end, 'stage free to start')
+  local said = {}
+  local orig_head, orig_gal = head.speak, galaxy.speak
+  head.speak = function(t) said[#said + 1] = 'daemon: ' .. t end
+  galaxy.speak = function(l) said[#said + 1] = 'spiral: ' .. l[1] end
+  local gap = game.DAEMON_GAP
+  game.DAEMON_GAP = 0
+  local s = sessions.new({ name = 'lonely', cmd = { 'sh', '-c', 'exec cat' } })
+  game.slack_reset()
+  local t0 = vim.uv.now()
+  T.eq(game.slack_tick(t0 + 60000), nil, 'a minute is nothing')
+  T.eq(game.slack_tick(t0 + game.SLACK_MS[1]), 1, 'toast at 3 min')
+  T.eq(game.slack_tick(t0 + game.SLACK_MS[1] + 1000), nil, 'once per step')
+  T.eq(game.slack_tick(t0 + game.SLACK_MS[2]), 2, 'DAEMON at 6 min')
+  T.wait(1000, function() return #said == 1 end, 'DAEMON spoke')
+  T.eq(said[1], 'daemon: Only 1 agent? I expected an army, insect.', 'counts your agents')
+  T.eq(game.slack_tick(t0 + game.SLACK_MS[3]), 3, 'the Spiral at 12 min')
+  T.wait(1000, function() return #said == 2 end, 'the Spiral spoke')
+  assert(vim.tbl_contains(galaxy.IDLE_LINES, said[2]:sub(9)), said[2])
+  T.eq(game.slack_tick(t0 + 60 * 60000), nil, 'then quiet')
+  -- an agent at work ends the stretch: it starts over from the toast
+  stats.set_state(stats.session(s.id), 'busy')
+  T.eq(game.slack_tick(), nil, 'working is not slacking')
+  stats.set_state(stats.session(s.id), 'done')
+  T.eq(game.slack_tick(vim.uv.now() + game.SLACK_MS[1]), 1, 'a new stretch starts with the toast')
+  -- a prompt resets it too
+  game.slack_reset()
+  T.eq(game.slack_tick(vim.uv.now() + 60000), nil, 'reset by a prompt')
+  game.DAEMON_GAP = gap
+  head.speak, galaxy.speak = orig_head, orig_gal
+  fresh()
+end)
+
 T.test('game: notable events fire their effects (EVENTS.md tiers)', function()
   local game, events, sessions = require('up.game'), require('up.events'), require('up.sessions')
   local before = vim.deepcopy(game.fired)

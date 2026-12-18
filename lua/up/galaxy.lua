@@ -43,6 +43,13 @@ M.WATCH_LINES = {
   'I waited ten billion years for a single star to form. You can wait a minute for a build.',
   'Lift your eyes from the card, young prompter. The tokens flow without you.',
 }
+-- After a long while with nothing running and nothing sent.
+M.IDLE_LINES = {
+  'A star that stops burning becomes a black hole. Prompt something.',
+  'The universe expands while you sit still. Your agents could be expanding too.',
+  'Even the void has more going on than your terminal right now.',
+  'I have seen galaxies collide with more urgency than this session.',
+}
 -- After a prompt in capital letters.
 M.SHOUT_LINES = {
   'Shout into the void if you must. The void has heard worse.',

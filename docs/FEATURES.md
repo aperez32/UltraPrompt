@@ -47,7 +47,10 @@ effects by tier, each rule with a cooldown, using the tactics in
   walking away and coming back, "are you still there?", and closing a session
   right after opening it. A prompt sent while the agent works is QUEUED;
   Ctrl-Enter forces it in: a SEND NOW slam (shake, white flash, boom), counting
-  up if you keep doing it
+  up if you keep doing it. And slacking: with nothing running and nothing
+  sent (terminal focused, nothing waiting on you), a toast at 3 minutes, DAEMON
+  wanting more agents at 6 ("Only 1 agent? I expected an army, insect."), the
+  Elder Spiral at 12, once per idle stretch
 - **voices**: DAEMON outranks the wingman. A radio call that lands while DAEMON
   talks waits for him to finish (and is dropped if it would be more than 5s
   late), so his lines are never cut off

@@ -199,6 +199,8 @@ end
 -- ---- focus, idling, churn -----------------------------------------------------------------
 
 local away_at, done_away = nil, 0
+-- the terminal is not focused (you are somewhere else)
+function M.is_away() return away_at ~= nil end
 
 local function check_idle()
   local t = uv.now()
