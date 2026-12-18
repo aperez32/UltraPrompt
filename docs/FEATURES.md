@@ -94,6 +94,23 @@ effects by tier, each rule with a cooldown, using the tactics in
   misses, losses disguised as wins, anticipation) somewhere new each time;
   `:UpSlots [outcome]`
 
+## Windows
+
+One ULTRAPROMPT holds several windows, one project each (`windows.lua`: a Neovim
+tab page with its own folder, agents, sidebar and cards). Alt-h / Alt-l flip,
+Alt-w picks one or opens one for a project folder, `:UpWindow [dir]` and
+`:UpWindowClose` do the same by command. The bottom left shows the others:
+`1 ultraprompt · 2 blog ✓ · 3 weekend ‼1 ⠹2` (done, needs you, working).
+XP, achievements and the characters are shared. Alt-q counts busy agents in
+every window; Alt-c and a restart bring every window back.
+
+- **BREAKING NEWS** (`news.lua`): a red crawl along the bottom when an agent in
+  another window finishes, fails or needs you
+- **CROSSOVER EPISODE**: agents in two windows finish within 20 seconds
+- **EMPIRE**: every window has an agent working
+- **GHOST TOWN**: nothing running in any window for 3 minutes (instead of the
+  slacking toast)
+
 ## Demos
 
 Two demos, free (fake agents from `tools/fake_agent.lua`: scripted

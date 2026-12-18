@@ -66,6 +66,7 @@ Alt keys work from anywhere, even while you type to an agent.
 | `Alt-n` / `Alt-Shift-n` | new agent session / always ask which agent |
 | `Alt-j` `Alt-k`, `Alt-1`…`Alt-9` | next / previous session, jump to one |
 | `Alt-x` | close the current session (asks again while it works) |
+| `Alt-h` `Alt-l` / `Alt-w` | previous / next window / pick one, or open one for a project folder |
 | `Alt-c` | bring back the sessions you had up last time |
 | `Alt-e` | expand / collapse the current session's subagents |
 | `Alt-s` / `Alt-a` | stats dashboard / achievements |
@@ -75,7 +76,12 @@ Alt keys work from anywhere, even while you type to an agent.
 
 Commands: `:UpNew <agent> [dir]`, `:UpAgent` (pick the agent; Alt-n asks again),
 `:UpResume [id|last]`, `:UpContinue`, `:UpStats`, `:UpAchievements`,
-`:UpSubagents`, `:UpDemo [1|2]`, `:UpFake [name]` (a free fake agent).
+`:UpSubagents`, `:UpWindow [dir]`, `:UpWindowClose`, `:UpDemo [1|2]`, `:UpFake [name]` (a free fake agent).
+
+**Windows:** one ULTRAPROMPT holds several, one project each, like browser tabs.
+Each has its own folder, agents and sidebar; the bottom left shows how the
+others are doing, and their agents make the BREAKING NEWS when they finish,
+fail or need you.
 
 ```sh
 bin/ultraprompt --continue            # reopen last time's sessions
@@ -85,7 +91,9 @@ bin/ultraprompt --demo2               # demo 2, chaos mode
 
 ## Privacy
 
-Everything stays on your machine. Agents report to a server inside
+Your work stays on your machine. ULTRAPROMPT itself makes one request: once a
+day it asks GitHub which release is the latest (`UP_NO_UPDATE_CHECK=1` turns
+that off). Agents report to a server inside
 ULTRAPROMPT on 127.0.0.1 (random port, a token per run). Its log, in
 `~/.local/state/ultraprompt/telemetry/`, keeps counts and sizes, not file
 contents, prompt or response text, or account identity. The characters only
