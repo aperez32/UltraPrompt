@@ -66,6 +66,24 @@ local function stage_free()
 end
 M.stage_free = stage_free
 
+-- Run fn as soon as the stage is free: now, or once whoever is on it leaves
+-- (the wingman's pass is under 2s), up to max_ms. Otherwise run fallback.
+-- DAEMON outranks the wingman: he waits for the pass instead of being
+-- replaced by a banner when you switch fast or level up with a promotion.
+M.WAIT_FOR_STAGE_MS = 4000
+local function when_free(fn, fallback, max_ms)
+  if stage_free() then return fn() end
+  local t0 = vim.uv.now()
+  require('up.anim').every(100, function()
+    if stage_free() then fn(); return false end
+    if vim.uv.now() - t0 >= (max_ms or M.WAIT_FOR_STAGE_MS) then
+      if fallback then fallback() end
+      return false
+    end
+  end)
+end
+M.when_free = when_free
+
 -- THE ELDER SPIRAL: a few words of cosmic wisdom, once the stage is free
 M.SAGE_CHANCE = 1 / 40 -- per prompt, after the day's 10th, at most every SAGE_GAP
 M.SAGE_GAP = 2 * 3600000
@@ -449,8 +467,10 @@ M.FRENZY = {
     require('up.wingman').roll({ line = 'PICK ONE, ROOKIE! THEY CAN SEE YOU PANICKING!' })
   end },
   { 'pacing', function(n)
-    if not stage_free() then return big('PACING', n .. ' switches', 'boom', nil, 3, 'fire') end
-    require('up.head').speak(n .. ' switches. You are not supervising my machines. You are pacing the hallway, insect.')
+    -- held Alt-j gets from 20 (the wingman) to here inside his pass: DAEMON waits for him
+    when_free(function()
+      require('up.head').speak(n .. ' switches. You are not supervising my machines. You are pacing the hallway, insect.')
+    end, function() big('PACING', n .. ' switches', 'boom', nil, 3, 'fire') end)
   end },
   { 'zapping', function(n)
     big('ZAPPING', n .. ' switches · seen every channel twice', 'streak', 1600, 3, 'fire')
@@ -601,8 +621,9 @@ local function level_up(e)
     end)
   end
   local line = M.DAEMON_LEVELS[d.level]
-  if line and stage_free() then
-    fire('daemon_level', function() require('up.head').speak(line) end)
+  if line then
+    -- a promotion just launched the wingman: DAEMON speaks once he has passed
+    when_free(function() fire('daemon_level', function() require('up.head').speak(line) end) end)
   end
 end
 

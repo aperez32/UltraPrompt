@@ -557,6 +557,27 @@ T.test('combo: prompts chain, tool calls score x combo, the meter drains, high s
   if 654 > best0 then T.eq(combo.records().best_score, 654, 'high score recorded') end
 end)
 
+T.test('game: DAEMON waits for the wingman instead of losing his turn (fast switching, level up with a promotion)', function()
+  local events, head, wingman, game = require('up.events'), require('up.head'), require('up.wingman'), require('up.game')
+  head.close()
+  T.wait(5000, function() return wingman.flying == 0 and game.stage_free() end, 'stage free to start')
+  -- held Alt-j: rung 20 (the wingman) and rung 35 (DAEMON) a moment apart
+  events.emit({ src = 'up', kind = 'up.switch_frenzy', d = { n = 20, step = 3 } })
+  events.emit({ src = 'up', kind = 'up.switch_frenzy', d = { n = 35, step = 4 } })
+  T.wait(1000, function() return wingman.flying > 0 end, 'wingman in the air')
+  assert(not head.is_open(), 'DAEMON waits while the wingman flies')
+  T.wait(4000, function() return head.is_open() end, 'DAEMON takes the stage after the pass')
+  head.close()
+  T.wait(5000, function() return wingman.flying == 0 and game.stage_free() end, 'stage free again')
+  -- level 5 with a promotion: PROMOTED launches the wingman, DAEMON follows
+  require('up.xp').sandbox(true)
+  events.emit({ src = 'up', kind = 'up.level', d = { level = 5, title = 'Test Title', new_title = 'Test Title' } })
+  T.wait(1000, function() return wingman.flying > 0 end, 'promotion wingman in the air')
+  T.wait(4000, function() return head.is_open() end, 'level-5 DAEMON still speaks')
+  head.close()
+  require('up.xp').sandbox(false)
+end)
+
 T.test('game: notable events fire their effects (EVENTS.md tiers)', function()
   local game, events, sessions = require('up.game'), require('up.events'), require('up.sessions')
   local before = vim.deepcopy(game.fired)
