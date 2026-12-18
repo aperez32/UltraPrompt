@@ -24,6 +24,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       MACOSX_DEPLOYMENT_TARGET: '12.0' # binaries that run on macOS 12 and later
+      UP_VOICES_STRICT: '1' # every voice line must render, or no release
     steps:
       - uses: actions/checkout@v4
 

@@ -50,6 +50,8 @@ if [ ! -x "$DEPS/pyenv/bin/python" ]; then
   "$DEPS/pyenv/bin/pip" install -q trimesh numpy
 fi
 "$DEPS/pyenv/bin/python" -c 'import PIL, pyfiglet' 2>/dev/null || "$DEPS/pyenv/bin/pip" install -q pillow pyfiglet
+# the Elder Spiral's voice effect (tools/voice_fx.py)
+"$DEPS/pyenv/bin/python" -c 'import scipy' 2>/dev/null || "$DEPS/pyenv/bin/pip" install -q scipy
 
 # FIGlet / TOIlet fonts for banners (shipped with pyfiglet, MIT)
 FONTS="calvin_s.flf future.tlf pagga.tlf emboss.tlf smblock.tlf cybermedium.flf small_shadow.flf bulbhead.flf

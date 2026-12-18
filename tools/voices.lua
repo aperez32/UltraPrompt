@@ -7,6 +7,7 @@
 -- macOS's afconvert, saved as <out dir>/<sound.voice_key>.m4a. At runtime
 -- sound.say plays these instead of speaking live. A line that can't be
 -- rendered (a voice missing on this Mac) is skipped: it is spoken live then.
+-- With UP_VOICES_STRICT=1 (the release build) any skipped line fails the run.
 
 local root, out = arg[1], arg[2]
 assert(root and out, 'usage: nvim -l tools/voices.lua <repo root> <out dir>')
@@ -44,4 +45,6 @@ end
 vim.fn.delete(tmp, 'rf')
 io.write(string.format('voices: %d rendered into %s\n', made, out))
 for _, s in ipairs(skipped) do io.write('  skipped ' .. s .. '\n') end
+-- a release must not ship with voices missing (UP_VOICES_STRICT=1 in CI)
+if vim.env.UP_VOICES_STRICT == '1' and #skipped > 0 then os.exit(1) end
 os.exit(made > 0 and 0 or 1)
