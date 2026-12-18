@@ -134,31 +134,45 @@ function M.preferred(list)
 end
 
 -- Pick the agent for a new session, then cb(name). opts.ask: ask even after
--- "don't ask again". Nothing installed: says so, cb isn't called.
+-- "don't ask again". opts.extra: more choices, { label, run, top } (the
+-- startup screen adds last time's sessions and the demo), opts.row (where the
+-- menu opens), opts.prompt, opts.on_cancel. Nothing installed
+-- and no extras: says so, cb isn't called.
 function M.choose(cb, opts)
   opts = opts or {}
   local list = M.installed()
-  if #list == 0 then
+  local extra = opts.extra or {}
+  if #list == 0 and #extra == 0 then
     local bins = vim.tbl_map(function(a) return a.bin end, M.all())
     vim.notify('ultraprompt: no agent CLI found on PATH (' .. table.concat(bins, ', ') .. ')', vim.log.levels.ERROR)
     return
   end
   local pref = M.preferred(list)
-  if #list == 1 or (not opts.ask and not M.prefs().ask) then return cb(pref.name) end
-  -- the one you used last on top, then the rest in their usual order
-  local items = { pref }
+  if pref and ((#list == 1 and #extra == 0) or (not opts.ask and not M.prefs().ask)) then return cb(pref.name) end
+  -- extras on top, the agent you used last, the rest in their usual order,
+  -- "don't ask again", then extras for the bottom
+  local items = {}
+  for _, x in ipairs(extra) do if x.top then items[#items + 1] = x end end
+  if pref then items[#items + 1] = pref end
   for _, a in ipairs(list) do
     if a ~= pref then items[#items + 1] = a end
   end
-  items[#items + 1] = { never = true }
+  if pref then items[#items + 1] = { never = true } end
+  for _, x in ipairs(extra) do if not x.top then items[#items + 1] = x end end
+  local prompt = opts.prompt or 'Start which agent?'
+  if #list == 0 then prompt = 'No agent CLI installed yet (ultraprompt doctor shows how). ' .. prompt end
   vim.ui.select(items, {
-    prompt = 'Start which agent?',
+    prompt = prompt,
+    row = opts.row, -- the startup screen opens it under the title
     format_item = function(it)
       if it.never then return "Don't ask again (always " .. pref.label .. ')' end
+      if it.run then return it.label end
       return it.label .. (it.name == M.prefs().last and '  · last used' or '')
     end,
   }, function(choice)
-    if not choice then return end
+    if not choice then return opts.on_cancel and opts.on_cancel() end
+    if opts.on_pick then opts.on_pick() end
+    if choice.run then return choice.run() end
     if choice.never then
       M.set_ask(false)
       local banner = package.loaded['up.banner']

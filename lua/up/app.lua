@@ -184,6 +184,54 @@ function M.offer_continue()
   require('up.banner').toast(string.format('%d session%s from last time (%s) · Alt-c to continue', n, n == 1 and '' or 's', when), { kind = 'info', ms = 8000 })
 end
 
+-- ---- the startup screen -----------------------------------------------------------------
+
+-- A plain start: the ULTRAPROMPT title (the demo's), then which agent to
+-- start, with last time's sessions and the demo as choices too. Not after a
+-- restart or with --resume/--continue (sessions are coming back), not in the
+-- demos, not without a screen (tests). -> true when it showed.
+function M.intro()
+  if M.restarting or #require('up.sessions').list > 0 or vim.env.UP_DEMO == '1'
+    or vim.env.UP_NO_INTRO == '1' or #vim.api.nvim_list_uis() == 0 then return false end
+  local anim, flash = require('up.anim'), require('up.flash')
+  flash.pulse({ duration = 2000 })
+  -- the title stays up (upper middle) until you choose; the menu opens under it
+  M.title = require('up.banner').show('ULTRAPROMPT', { sub = 'THE PERFECT TOOL FOR THROWAWAY WEEKEND PROJECTS',
+    sound = 'streak', ms = 10 * 60000, now = true, style = 'assemble', anchor = 'upper' })
+  anim.after(500, function() flash.strobe(nil, 4) end)
+  anim.after(1200, M.pick_start)
+  return true
+end
+
+local function close_title(delay)
+  local t = M.title
+  M.title = nil
+  if t then require('up.anim').after(delay or 0, function() t.close() end) end
+end
+
+-- What to start with: an agent, last time's sessions, or the demo.
+function M.pick_start()
+  if #require('up.sessions').list > 0 then return close_title() end -- something started meanwhile
+  local extra = {}
+  local ws = M.workspace()
+  local n = ws and ws.sessions and #ws.sessions or 0
+  if n > 0 then
+    local ago = os.time() - (ws.at or 0)
+    local when = ago < 3600 and (math.floor(ago / 60) .. 'm ago') or ago < 86400 and (math.floor(ago / 3600) .. 'h ago') or (math.floor(ago / 86400) .. 'd ago')
+    extra[#extra + 1] = { top = true, run = M.continue,
+      label = string.format('↻ Continue last time (%d session%s, %s)', n, n == 1 and '' or 's', when) }
+  end
+  extra[#extra + 1] = { label = '▶ Watch the demo (fake agents, free)', run = function() require('up.demo').run({ which = 1 }) end }
+  local rect = M.title and M.title.rect
+  -- with sessions to continue, ask even after "don't ask again"
+  require('up').new_session({
+    extra = extra, ask = n > 0, prompt = 'Start with which agent?', row = rect and (rect.row + rect.h + 1) or nil,
+    on_pick = function() close_title(300) end, on_cancel = function() close_title() end,
+  })
+  -- "don't ask again" opened the agent straight away
+  if #require('up.sessions').list > 0 then close_title(800) end
+end
+
 function M.setup()
   if M._setup then return end
   M._setup = true

@@ -94,6 +94,7 @@ local function place(w, h, anchors, force)
     local mid_r, mid_c = A.row + math.floor((A.h - h) / 2), A.col + math.floor((A.w - w) / 2)
     local pos = ({
       center = { mid_r, mid_c, true },
+      upper = { A.row + math.max(1, math.floor(A.h * 0.3 - h / 2)), mid_c }, -- a title, with room below it
       top = { A.row + 1, mid_c + jc }, bottom = { A.row + A.h - h - 2, mid_c + jc },
       left = { mid_r + jr, A.col + 2 }, right = { mid_r + jr, A.col + A.w - w - 2 },
       tl = { A.row + 1 + math.random(0, 2), A.col + 2 + math.random(0, 4) }, tr = { A.row + 1 + math.random(0, 2), A.col + A.w - w - 2 - math.random(0, 4) },
@@ -103,6 +104,7 @@ local function place(w, h, anchors, force)
     local r = { row = math.max(A.row, math.min(pos[1], A.row + A.h - h - 1)), col = math.max(A.col, math.min(pos[2], A.col + A.w - w)), w = w, h = h }
     return r
   end
+  if M.anchor then return at(M.anchor) end -- show() asked for one spot (opts.anchor)
   local list = vim.deepcopy(anchors)
   for i = #list, 2, -1 do local j = math.random(i); list[i], list[j] = list[j], list[i] end
   table.insert(list, 'random')
@@ -519,7 +521,8 @@ end
 local show_next
 
 -- opts: { sub, ms = 1800, sound, tier = 2, now (skip the queue), style (else
--- random), tone ('good'|'bad'|'gold'|'info'|'hot' for stamp / drop) }
+-- random), tone ('good'|'bad'|'gold'|'info'|'hot' for stamp / drop), anchor
+-- (one fixed spot: 'center', 'upper', 'top'...; else the style's own spots) }
 -- -> handle { win, buf, frames, style, close() } or nil when queued
 function M.show(text, opts)
   opts = opts or {}
@@ -534,7 +537,9 @@ function M.show(text, opts)
   local h = { text = text, style = style, frames = 0, t0 = uv.now(), wins = {} }
   local c = { text = text, sub = opts.sub, ms = opts.ms or 1800, tone = opts.tone, maxw = A.w, now = opts.now }
   if style == 'ticker' or style == 'assemble' or style == 'slide' or style == 'drop' then c.ms = c.ms + 600 end -- motion needs time
+  M.anchor = opts.anchor
   local ok, step = pcall(S[style] or S.slam, h, c)
+  M.anchor = nil
   if not ok then vim.notify('ultraprompt banner (' .. style .. '): ' .. tostring(step), vim.log.levels.WARN); step = nil end
   if not step then
     if h.win then anim.close_win(h.win) end

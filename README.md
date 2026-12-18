@@ -19,8 +19,11 @@ work. Only the confetti is fake.
 ```sh
 curl -fsSL https://raw.githubusercontent.com/aperez32/UltraPrompt/master/install.sh | sh
 ultraprompt --demo   # a minute-long demo with fake agents: free, no account needed
-ultraprompt          # the real thing, in any folder; Alt-n starts an agent
+ultraprompt          # the real thing, in any folder
 ```
+
+It opens on its title screen with a menu: pick an agent, pick up last time's
+sessions, or watch the demo. Alt-n starts another agent any time.
 
 The installer uses your Neovim if it's 0.12 or newer, or downloads Neovim
 0.13 into its own folder (checksum verified). It installs into

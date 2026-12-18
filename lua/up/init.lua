@@ -23,6 +23,8 @@ function M.setup(opts)
   require('up.movers').setup()
   require('up.human').setup()
   require('up.subagents').setup()
+  -- pickers (startup, Alt-n, :UpResume) open as a floating menu in our colors
+  vim.ui.select = require('up.menu').select
   -- what the installed agent CLIs support (e.g. Claude Code's hook events by
   -- version), probed in the background
   for _, a in ipairs(require('up.agents').all()) do
@@ -34,8 +36,11 @@ function M.setup(opts)
   require('up.app').setup()
   vim.api.nvim_create_autocmd('VimEnter', { once = true, callback = function()
     vim.schedule(function()
-      require('up.app').restore()
-      vim.defer_fn(function() require('up.app').offer_continue() end, 2500)
+      local app = require('up.app')
+      app.restore()
+      -- a plain start: the title screen, then which agent (it offers last
+      -- time's sessions too); otherwise just mention them
+      if not app.intro() then vim.defer_fn(function() app.offer_continue() end, 2500) end
     end)
   end })
 
