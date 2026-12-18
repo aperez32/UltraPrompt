@@ -1042,6 +1042,21 @@ T.test("agents: Alt-n asks which installed agent, last used first; don't ask aga
   agents.set_ask(saved.ask ~= false)
 end)
 
+T.test('doctor: checks Neovim, built pieces, every agent, tools and the terminal; exits 0 when nothing blocks', function()
+  local root = require('up').root
+  local r = vim.system({ root .. '/bin/ultraprompt', 'doctor', '--no-keys' }, { text = true, env = { UP_NVIM = vim.v.progpath } }):wait(30000)
+  local out = r.stdout or ''
+  for _, section in ipairs({ 'Neovim', 'Built pieces', 'Agents', 'Tools', 'Terminal' }) do
+    assert(out:find('\n' .. section, 1, true), 'section ' .. section .. ':\n' .. out)
+  end
+  -- every registered agent gets a line, installed or not
+  for _, a in ipairs(require('up.agents').all()) do assert(out:find(a.label, 1, true), a.label .. ' listed') end
+  assert(out:find('Alt key: not tested', 1, true), 'no keyboard: Alt test skipped')
+  assert(not out:find('\27[', 1, true), 'no colors when not on a terminal')
+  T.eq(r.code, 0, 'exit code (nothing blocking here)')
+  T.note('%s', vim.trim(out:match('[^\n]+$') or ''))
+end)
+
 T.test('agents: another CLI plugs in through an adapter (command, env, hook shim, normalize)', function()
   local agents, sessions, stats = require('up.agents'), require('up.sessions'), require('up.stats')
   stats.setup()

@@ -6,6 +6,7 @@
 #   ultraprompt --demo2            demo 2, chaos mode
 #   ultraprompt --resume [id|last] continue an agent session in here
 #   ultraprompt --continue         reopen the sessions you had up last time
+#   ultraprompt doctor             check this machine: Neovim, built pieces, agents, terminal, Alt key
 #   ultraprompt --help
 #
 # Neovim runs with its own config, data and state (NVIM_APPNAME=ultraprompt),
@@ -29,7 +30,7 @@ NVIM="${UP_NVIM:-nvim}"
 RESTART=75
 
 usage() {
-  sed -n '3,9s/^#   //p' "$self"
+  sed -n '3,10s/^#   //p' "$self"
 }
 
 # One-time move from the proof-of-concept's name: keeps XP, achievements,
@@ -60,6 +61,10 @@ case "${1:-}" in
   -h|--help)
     usage
     exit 0
+    ;;
+  doctor|--doctor)
+    shift
+    exec "$NVIM" -l "$ROOT/lua/up/doctor.lua" "$ROOT" "$@"
     ;;
   --resume)
     # pick (or name) an agent session to continue here

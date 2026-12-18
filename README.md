@@ -20,6 +20,7 @@ work. Only the confetti is fake.
 git clone https://github.com/aperez32/UltraPrompt.git ultraprompt
 cd ultraprompt
 scripts/deps.sh          # fetch and build the third-party pieces into .deps/
+bin/ultraprompt doctor   # check Neovim, agents, your terminal and the Alt key
 bin/ultraprompt --demo   # a minute-long demo with fake agents: free, no account needed
 bin/ultraprompt          # the real thing, in any folder
 ```
@@ -30,7 +31,7 @@ to start it anywhere. Press **Alt-n** to start an agent.
 **Needs:** Neovim 0.12 or newer, at least one agent CLI below, and a terminal
 that sends Alt (on macOS turn on "Option as Alt/Meta": Ghostty
 `macos-option-as-alt = true`, iTerm2 and Terminal.app in the profile's
-keyboard settings). `scripts/deps.sh` also needs git, curl, a C compiler,
+keyboard settings; `ultraprompt doctor` tests it and names the fix). `scripts/deps.sh` also needs git, curl, a C compiler,
 make, unzip and Python 3. Your own Neovim config is never touched: ULTRAPROMPT
 runs with its own (`NVIM_APPNAME=ultraprompt`).
 
