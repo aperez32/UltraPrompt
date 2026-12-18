@@ -237,6 +237,47 @@ function M.play(name, opts)
   end)
 end
 
+-- ---- voice lines rendered ahead of time ----------------------------------------------
+-- The release build renders every fixed line (M.voice_catalog) in the voice
+-- and effect it is spoken in, into voices/<key>.m4a next to the app
+-- (tools/voices.lua). A line found there plays as a file: no speech engine
+-- delay, the intended voice on every Mac, and the Elder Spiral's effect
+-- without Python. Lines built at runtime (with your numbers) are spoken live.
+
+-- Everything that shapes how a line sounds, as a file name.
+function M.voice_key(text, opts)
+  opts = opts or {}
+  local parts = { opts.fx or '', opts.voice or M.voice, tostring(opts.rate or ''), opts.fx and tostring(opts.fx_slow or 0.88) or '', text }
+  return vim.fn.sha256(table.concat(parts, '|')):sub(1, 24)
+end
+
+function M.voices_dir() return require('up').root .. '/voices' end
+
+-- The pre-rendered file for this line, or nil.
+function M.bundled(text, opts)
+  local p = M.voices_dir() .. '/' .. M.voice_key(text, opts) .. '.m4a'
+  return uv.fs_stat(p) and p or nil
+end
+
+-- Every fixed line and how it is spoken: { { text, opts } }. Lines with a
+-- %s (filled in at runtime) are left out.
+function M.voice_catalog()
+  local out = {}
+  local function add(lines, opts)
+    for _, t in ipairs(lines or {}) do
+      if type(t) == 'string' and not t:find('%', 1, true) then out[#out + 1] = { text = t, opts = opts } end
+    end
+  end
+  local game, galaxy, wingman, psychic = require('up.game'), require('up.galaxy'), require('up.wingman'), require('up.psychic')
+  for _, lines in pairs(game.DAEMON_LINES) do add(lines, {}) end -- DAEMON: the default voice
+  add(vim.tbl_values(game.DAEMON_LEVELS), {})
+  add(galaxy.LINES, vim.tbl_extend('force', galaxy.FX, { voice = galaxy.VOICE, rate = galaxy.RATE }))
+  add(wingman.LINES, { voice = wingman.VOICE, rate = 220 })
+  add(psychic.HIT, { voice = psychic.VOICE, rate = psychic.RATE })
+  add(psychic.MISS, { voice = psychic.VOICE, rate = psychic.RATE })
+  return out
+end
+
 -- ---- speech through an effect (tools/voice_fx.py) ------------------------------------
 -- A line is rendered once (say, then numpy/scipy) to a cached WAV keyed by
 -- everything that shapes it, then played like any speech. M.prerender starts
@@ -256,6 +297,11 @@ end
 
 -- Render `text` through opts.fx (cached); cb(path or nil) on the main loop.
 function M.prerender(text, opts, cb)
+  local pre = M.bundled(text, opts)
+  if pre then
+    if cb then vim.schedule(function() cb(pre) end) end
+    return
+  end
   local p = fx_file(text, opts)
   if uv.fs_stat(p) then
     if cb then vim.schedule(function() cb(p) end) end
@@ -323,6 +369,17 @@ function M.say(text, opts)
         if opts.on_exit then opts.on_exit(0, 0) end
       end)
     end)
+    return speech
+  end
+  -- rendered ahead of time: play the file (not when rendering to a file)
+  local pre = not opts.out and M.bundled(text, opts)
+  if pre then
+    local id = {}
+    local h = run('afplay', { pre }, 60000, function(code, ms)
+      if speech and speech.id == id then speech = nil end
+      if opts.on_exit then opts.on_exit(code, ms) end
+    end)
+    speech = { handle = h, id = id, priority = prio }
     return speech
   end
   if opts.fx and M.fx_available() then

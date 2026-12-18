@@ -64,7 +64,6 @@ local pieces = {
   { deps .. '/models/face.json', "DAEMON's face", 'DAEMON' },
   { deps .. '/models/spacekit/Models/OBJ format/craft_speederA.obj', "the wingman's ship", 'the wingman' },
   { deps .. '/models/brain.obj', "the psychic's brain", 'THE GREAT GREPPO' },
-  { deps .. '/pyenv/bin/python', 'Python environment', "the Elder Spiral's voice" },
 }
 local missing = 0
 for _, p in ipairs(pieces) do
@@ -79,7 +78,15 @@ else
   missing = missing + 1
   check('warn', fonts .. ' of 24 banner fonts: banners fall back to fewer styles')
 end
-if missing > 0 then say('      ' .. paint('2', 'fix: ' .. root .. '/scripts/deps.sh')) end
+if missing > 0 then say('      ' .. paint('2', 'fix: reinstall, or run ' .. root .. '/scripts/deps.sh')) end
+-- voices: pre-rendered in a release; in a source checkout the effect runs live (Python)
+local voices = 0
+if exists(root .. '/voices') then
+  for _, t in vim.fs.dir(root .. '/voices') do if t == 'file' then voices = voices + 1 end end
+end
+if voices > 0 then check('ok', voices .. ' voice lines, pre-rendered')
+elseif exists(deps .. '/pyenv/bin/python') then check('ok', "voice effects rendered live (Python environment)")
+else check('info', "the Elder Spiral speaks in his plain voice (no pre-rendered voices, no Python environment)") end
 
 -- ---- agents --------------------------------------------------------------------------
 

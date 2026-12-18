@@ -1,0 +1,70 @@
+# Prebuilt ULTRAPROMPT for Macs, so installing needs no compiler or Python.
+#
+#   git tag v0.1.0 && git push origin v0.1.0   -> a GitHub Release with
+#     ultraprompt-darwin-arm64.tar.gz, ultraprompt-darwin-x86_64.tar.gz, SHA256SUMS
+#
+# Run it by hand (Actions > release > Run workflow) to build and check the
+# packages without publishing anything.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel] # Apple Silicon, Intel
+    runs-on: ${{ matrix.os }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '12.0' # binaries that run on macOS 12 and later
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Neovim
+        run: brew install neovim
+
+      - name: Build the third-party pieces
+        run: scripts/deps.sh
+
+      - name: Package
+        run: |
+          VERSION="${GITHUB_REF_NAME}"
+          case "$VERSION" in v*) ;; *) VERSION="dev-$(git rev-parse --short HEAD)" ;; esac
+          scripts/package.sh "$VERSION" dist
+
+      - name: Check the package runs on its own
+        run: |
+          mkdir -p /tmp/check && tar -xzf dist/ultraprompt-darwin-*.tar.gz -C /tmp/check
+          /tmp/check/ultraprompt/bin/ultraprompt --version
+          /tmp/check/ultraprompt/bin/ultraprompt doctor --no-keys
+          UP_ONLY="fake agent,menu:,doctor:" UP_TEST_APP=ultraprompt-ci /tmp/check/ultraprompt/tests/run features
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.os }}
+          path: dist/ultraprompt-darwin-*.tar.gz*
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          cat *.sha256 > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" ultraprompt-darwin-*.tar.gz SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --title "ULTRAPROMPT $GITHUB_REF_NAME" --generate-notes

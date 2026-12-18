@@ -25,21 +25,22 @@ ultraprompt          # the real thing, in any folder
 It opens on its title screen with a menu: pick an agent, pick up last time's
 sessions, or watch the demo. Alt-n starts another agent any time.
 
-The installer uses your Neovim if it's 0.12 or newer, or downloads Neovim
-0.13 into its own folder (checksum verified). It installs into
-`~/.local/share/ultraprompt`, puts `ultraprompt` in `~/.local/bin`, and finishes
-with `ultraprompt doctor`. Run it again to update. Uninstall:
-`rm -rf ~/.local/share/ultraprompt ~/.local/bin/ultraprompt`.
+The installer downloads a prebuilt ULTRAPROMPT for your Mac (about 3 MB,
+checksum verified): nothing to compile, no Python, no Xcode tools. It uses
+your Neovim if it's 0.12 or newer, or downloads Neovim 0.13 into its own
+folder. It installs into `~/.local/share/ultraprompt`, puts `ultraprompt` in
+`~/.local/bin`, and finishes with `ultraprompt doctor`. Run it again to update.
+Uninstall: `rm -rf ~/.local/share/ultraprompt ~/.local/bin/ultraprompt`.
 
-**Needs:** macOS with Apple's Command Line Tools (`xcode-select --install`),
+**Needs:** macOS 12 or newer,
 at least one agent CLI below, and a terminal that sends Alt: on a Mac, turn on
 "Option as Alt/Meta" (Ghostty `macos-option-as-alt = true`; iTerm2 and
 Terminal.app in the profile's keyboard settings). `ultraprompt doctor` tests
 the Alt key and names the fix for your terminal. Your own Neovim config is
 never touched: ULTRAPROMPT runs with its own (`NVIM_APPNAME=ultraprompt`).
 
-**From a clone:** `git clone https://github.com/aperez32/UltraPrompt.git && cd UltraPrompt && ./install.sh`,
-or skip installing: `scripts/deps.sh`, then run `bin/ultraprompt` from the clone.
+**From source** (needs Apple's Command Line Tools): `ULTRAPROMPT_FROM_SOURCE=1` with the installer,
+or in a clone: `scripts/deps.sh`, then run `bin/ultraprompt`.
 
 ## Agents
 

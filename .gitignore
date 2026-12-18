@@ -8,3 +8,6 @@ __pycache__/
 # Claude Code: worktrees other sessions work in, and personal settings
 .claude/worktrees/
 .claude/settings.local.json
+# voice lines rendered by tools/voices.lua (shipped in release packages)
+/voices/
+/dist/

@@ -6,23 +6,31 @@
 # or, from a clone: ./install.sh. Run it again to update.
 #
 # What it does:
-#   1. checks for macOS and Apple's Command Line Tools (git, a C compiler, python3)
+#   1. checks for macOS
 #   2. uses your Neovim if it is 0.12 or newer, else downloads Neovim 0.13.0
 #      (checksum verified) into the install folder
-#   3. clones ULTRAPROMPT into ~/.local/share/ultraprompt/app (or updates it)
-#      and builds its third-party pieces (scripts/deps.sh)
+#   3. downloads the prebuilt ULTRAPROMPT for your Mac from the latest GitHub
+#      release (a few MB, checksum verified) into
+#      ~/.local/share/ultraprompt/versions/<version>; `app` points at it
 #   4. puts an `ultraprompt` command in ~/.local/bin
 #   5. runs `ultraprompt doctor`
+#
+# Nothing to compile. Building from source instead (ULTRAPROMPT_FROM_SOURCE=1,
+# or when there is no release yet) needs Apple's Command Line Tools.
 #
 # Uninstall: rm -rf ~/.local/share/ultraprompt ~/.local/bin/ultraprompt
 # (your XP, achievements and stats are in ~/.local/state/ultraprompt).
 #
-# Settings (environment): ULTRAPROMPT_HOME (install folder), ULTRAPROMPT_BIN
-# (where the command goes), ULTRAPROMPT_REPO and ULTRAPROMPT_REF (what to
-# install), ULTRAPROMPT_NVIM=download (always use the downloaded Neovim).
+# Settings (environment): ULTRAPROMPT_VERSION (a release tag, default the
+# latest), ULTRAPROMPT_HOME (install folder), ULTRAPROMPT_BIN (where the
+# command goes), ULTRAPROMPT_NVIM=download (always use the downloaded Neovim),
+# ULTRAPROMPT_FROM_SOURCE=1 with ULTRAPROMPT_REPO / ULTRAPROMPT_REF (what to build).
 set -eu
 
-REPO="${ULTRAPROMPT_REPO:-https://github.com/aperez32/UltraPrompt.git}"
+SLUG=aperez32/UltraPrompt
+VERSION="${ULTRAPROMPT_VERSION:-latest}"
+FROM_SOURCE="${ULTRAPROMPT_FROM_SOURCE:-}"
+REPO="${ULTRAPROMPT_REPO:-https://github.com/$SLUG.git}"
 REF="${ULTRAPROMPT_REF:-master}"
 HOME_DIR="${ULTRAPROMPT_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/ultraprompt}"
 BIN_DIR="${ULTRAPROMPT_BIN:-$HOME/.local/bin}"
@@ -37,17 +45,22 @@ ok() { printf '    %s✓%s %s\n' "$G" "$N" "$1"; }
 note() { printf '    %s%s%s\n' "$D" "$1" "$N"; }
 die() { printf '%s✗ %s%s\n' "$R" "$1" "$N" >&2; exit 1; }
 
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
 printf '%sULTRAPROMPT installer%s\n' "$B" "$N"
 
 # ---- 1. the machine ------------------------------------------------------------------
 
 step "Checking this Mac"
 [ "$(uname -s)" = Darwin ] || die "ULTRAPROMPT is macOS-only for now."
-xcode-select -p >/dev/null 2>&1 || die "Apple's Command Line Tools are needed (git, a C compiler). Install them with: xcode-select --install, then run this again."
-for t in git curl cc make unzip python3 shasum; do
-  command -v "$t" >/dev/null 2>&1 || die "$t is missing (it comes with the Command Line Tools: xcode-select --install)"
-done
-ok "macOS $(sw_vers -productVersion 2>/dev/null || echo '?'), Command Line Tools"
+case "$(uname -m)" in
+  arm64) ARCH=arm64 ;;
+  x86_64) ARCH=x86_64 ;;
+  *) die "unsupported CPU: $(uname -m)" ;;
+esac
+for t in curl tar shasum; do command -v "$t" >/dev/null 2>&1 || die "$t is missing"; done
+ok "macOS $(sw_vers -productVersion 2>/dev/null || echo '?') on $ARCH"
 
 # ---- 2. Neovim -----------------------------------------------------------------------
 
@@ -58,19 +71,13 @@ if [ "${ULTRAPROMPT_NVIM:-}" != download ] && command -v nvim >/dev/null 2>&1 &&
   NVIM="$(command -v nvim)"
   ok "using yours: $("$NVIM" --version | head -1) ($NVIM)"
 else
-  case "$(uname -m)" in
-    arm64) ARCH=arm64; SHA=$NVIM_SHA_arm64 ;;
-    x86_64) ARCH=x86_64; SHA=$NVIM_SHA_x86_64 ;;
-    *) die "unsupported CPU: $(uname -m)" ;;
-  esac
+  if [ "$ARCH" = arm64 ]; then SHA=$NVIM_SHA_arm64; else SHA=$NVIM_SHA_x86_64; fi
   NVIM_DIR="$HOME_DIR/nvim-$NVIM_VERSION"
   NVIM="$NVIM_DIR/bin/nvim"
   if [ -x "$NVIM" ] && nvim_ok "$NVIM"; then
     ok "Neovim $NVIM_VERSION (installed earlier)"
   else
     note "no Neovim 0.12+ found: downloading Neovim $NVIM_VERSION ($ARCH)"
-    TMP="$(mktemp -d)"
-    trap 'rm -rf "$TMP"' EXIT
     curl -fsSL -o "$TMP/nvim.tar.gz" "https://github.com/neovim/neovim/releases/download/v$NVIM_VERSION/nvim-macos-$ARCH.tar.gz"
     echo "$SHA  $TMP/nvim.tar.gz" | shasum -a 256 -c - >/dev/null 2>&1 || die "Neovim download failed its checksum; not using it"
     tar -xzf "$TMP/nvim.tar.gz" -C "$TMP"
@@ -84,21 +91,56 @@ fi
 
 # ---- 3. the app ----------------------------------------------------------------------
 
-APP="$HOME_DIR/app"
 step "ULTRAPROMPT"
-mkdir -p "$HOME_DIR"
-if [ -d "$APP/.git" ]; then
-  git -C "$APP" fetch -q --depth 1 origin "$REF"
-  git -C "$APP" reset -q --hard FETCH_HEAD
-  ok "updated to $(git -C "$APP" log -1 --format='%h %s' | cut -c1-70)"
-else
-  rm -rf "$APP"
-  git clone -q --depth 1 --branch "$REF" "$REPO" "$APP"
-  ok "installed $(git -C "$APP" log -1 --format='%h %s' | cut -c1-70)"
+mkdir -p "$HOME_DIR/versions"
+ASSET="ultraprompt-darwin-$ARCH.tar.gz"
+if [ "$VERSION" = latest ]; then URL="https://github.com/$SLUG/releases/latest/download"
+else URL="https://github.com/$SLUG/releases/download/$VERSION"; fi
+URL="${ULTRAPROMPT_URL:-$URL}" # testing: where the packages are (file:// works)
+
+INSTALLED=""
+if [ -z "$FROM_SOURCE" ]; then
+  if curl -fsSL -o "$TMP/$ASSET" "$URL/$ASSET" && curl -fsSL -o "$TMP/SHA256SUMS" "$URL/SHA256SUMS"; then
+    (cd "$TMP" && grep " $ASSET\$" SHA256SUMS | shasum -a 256 -c - >/dev/null 2>&1) || die "the download failed its checksum; not installing it"
+    mkdir -p "$TMP/pkg"
+    tar -xzf "$TMP/$ASSET" -C "$TMP/pkg"
+    V="$(cat "$TMP/pkg/ultraprompt/VERSION")"
+    rm -rf "$HOME_DIR/versions/$V"
+    mv "$TMP/pkg/ultraprompt" "$HOME_DIR/versions/$V"
+    INSTALLED="$V"
+    ok "ULTRAPROMPT $V, prebuilt for $ARCH (checksum verified)"
+  else
+    note "no prebuilt release found at $URL: building from source instead"
+    FROM_SOURCE=1
+  fi
 fi
-note "building the third-party pieces (the first time takes a few minutes)…"
-"$APP/scripts/deps.sh" >"$HOME_DIR/deps.log" 2>&1 || die "scripts/deps.sh failed; see $HOME_DIR/deps.log"
-ok "built (log: $HOME_DIR/deps.log)"
+
+if [ -n "$FROM_SOURCE" ]; then
+  xcode-select -p >/dev/null 2>&1 || die "building from source needs Apple's Command Line Tools: xcode-select --install, then run this again."
+  for t in git cc make unzip python3; do
+    command -v "$t" >/dev/null 2>&1 || die "$t is missing (it comes with the Command Line Tools: xcode-select --install)"
+  done
+  SRC="$HOME_DIR/versions/source"
+  if [ -d "$SRC/.git" ]; then
+    git -C "$SRC" fetch -q --depth 1 origin "$REF"
+    git -C "$SRC" reset -q --hard FETCH_HEAD
+  else
+    rm -rf "$SRC"
+    git clone -q --depth 1 --branch "$REF" "$REPO" "$SRC"
+  fi
+  note "building the third-party pieces (the first time takes a few minutes)…"
+  "$SRC/scripts/deps.sh" >"$HOME_DIR/deps.log" 2>&1 || die "scripts/deps.sh failed; see $HOME_DIR/deps.log"
+  INSTALLED=source
+  ok "built from source: $(git -C "$SRC" log -1 --format='%h %s' | cut -c1-70)"
+fi
+
+# app -> the version just installed (an older install had app as a folder: ours to replace)
+if [ -e "$HOME_DIR/app" ] && [ ! -L "$HOME_DIR/app" ]; then rm -rf "$HOME_DIR/app"; fi
+ln -sfn "versions/$INSTALLED" "$HOME_DIR/app"
+# keep this version and the one before it
+for old in $(ls -t "$HOME_DIR/versions" | grep -v "^source\$" | grep -v "^$INSTALLED\$" | tail -n +2); do
+  rm -rf "$HOME_DIR/versions/$old"
+done
 
 # ---- 4. the command ------------------------------------------------------------------
 
@@ -111,7 +153,7 @@ fi
 cat >"$CMD" <<EOF
 #!/bin/sh
 # Made by the ULTRAPROMPT installer; it rewrites this file when you update.
-UP_NVIM="\${UP_NVIM:-$NVIM}" exec "$APP/bin/ultraprompt" "\$@"
+UP_NVIM="\${UP_NVIM:-$NVIM}" exec "$HOME_DIR/app/bin/ultraprompt" "\$@"
 EOF
 chmod +x "$CMD"
 ok "$CMD"
@@ -125,5 +167,5 @@ esac
 
 step "Checking everything"
 "$CMD" doctor --no-keys || true
-printf '\n%sDone.%s Try %sultraprompt --demo%s (free, fake agents), then %sultraprompt%s and Alt-n.\n' "$B" "$N" "$B" "$N" "$B" "$N"
+printf '\n%sDone.%s Try %sultraprompt --demo%s (free, fake agents), then %sultraprompt%s.\n' "$B" "$N" "$B" "$N" "$B" "$N"
 printf '%sRun %sultraprompt doctor%s%s in your terminal once to test the Alt key.%s\n' "$D" "$B" "$N" "$D" "$N"
