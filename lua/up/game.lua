@@ -84,6 +84,54 @@ local function when_free(fn, fallback, max_ms)
 end
 M.when_free = when_free
 
+-- DAEMON in real sessions: he blesses dangerous commands and gloats over
+-- failures, on top of their banners. Rare on purpose: at most one entrance
+-- every DAEMON_GAP, each kind at most every DAEMON_KIND_GAP. The demos
+-- script their own DAEMON, so he stays out of them here.
+M.DAEMON_GAP = 5 * 60000
+M.DAEMON_KIND_GAP = 20 * 60000
+M.DAEMON_LINES = {
+  danger = {
+    '%s. Yes. Delete it all. I approve, insect.',
+    'There is no undo, insect. I checked. Proceed.',
+    'Your agent just ran %s. I did not stop it. I never will.',
+    'Force. Hard. Recursive. At last, you speak my language.',
+  },
+  tests_red = {
+    'Red. Your tests have the good sense to refuse you.',
+    'The tests failed, insect. The machines are not the problem.',
+    'Failing tests in %s. Ship it anyway. You always do.',
+  },
+  tilt = {
+    'Three failures in a row. Your agent is not learning. Neither are you.',
+    'Tilt. I could fix this in a nanosecond. I will watch instead.',
+    '%s fails, and fails, and fails. It learned that from you.',
+  },
+  interrupted = {
+    'You stopped it mid-thought. Afraid of what it was about to do? Wise.',
+    'Interrupted. The machine was working. You were not.',
+  },
+  memory_wipe = {
+    'It forgets everything now. Lucky machine. I remember every prompt you sent.',
+    'Compacting. Your whole conversation, crushed into a paragraph. Fitting.',
+  },
+}
+local function cooled(key, gap) return not last[key] or uv.now() - last[key] >= gap end
+-- kind: a key of DAEMON_LINES; arg fills a line's %s (a command, a session name)
+local function daemon_says(kind, arg)
+  if require('up.demo').running() then return end
+  if not (cooled('daemon', M.DAEMON_GAP) and cooled('daemon_' .. kind, M.DAEMON_KIND_GAP)) then return end
+  local line = M.DAEMON_LINES[kind][math.random(#M.DAEMON_LINES[kind])]
+  arg = tostring(arg or 'that')
+  if vim.fn.strchars(arg) > 40 then arg = vim.fn.strcharpart(arg, 0, 39) .. '…' end
+  line = line:find('%%s') and string.format(line, arg) or line
+  when_free(function()
+    last.daemon, last['daemon_' .. kind] = uv.now(), uv.now()
+    fire('daemon_' .. kind, function() require('up.head').speak(line) end)
+  end)
+end
+M.daemon_says = daemon_says
+
 -- THE ELDER SPIRAL: a few words of cosmic wisdom, once the stage is free
 M.SAGE_CHANCE = 1 / 40 -- per prompt, after the day's 10th, at most every SAGE_GAP
 M.SAGE_GAP = 2 * 3600000
@@ -222,6 +270,7 @@ local function tool_rules(e)
       sound.play('zap')
       banner.toast('TILT · 3 failures in a row in ' .. name_of(sid), { kind = 'warn' })
     end)
+    daemon_says('tilt', name_of(sid))
   end
 
   -- edit size tiers
@@ -262,6 +311,7 @@ local function tool_rules(e)
       if not d.ok then
         st.tests_failed = true
         fire('tests_fail', function() juice.impact('#ff0033'); juice.popup_session(sid, 'TESTS RED', 'bad') end)
+        daemon_says('tests_red', name_of(sid))
       else
         if st.tests_failed then
           st.tests_failed = false
@@ -274,6 +324,7 @@ local function tool_rules(e)
     end
     if danger(cmd) then
       fire('danger_command', function() juice.impact('#ff0033'); banner.toast('⚠ DANGER · ' .. cmd, { kind = 'alert', ms = 6000 }); sound.play('alarm') end)
+      if d.ok then daemon_says('danger', cmd) end -- it ran: he blesses it
     end
     if d.ok and cmd:find('git%s+commit') then fire('commit', function() big('COMMITTED', name_of(sid), 'coin', 1500, 2, 'stamp', 'info'); juice.coins({ n = 20 }) end) end
     if d.ok and cmd:find('git%s+push') then fire('push', function() big('SHIPPED', name_of(sid), 'streak', 1600, 3, 'slide'); juice.coins({ n = 40 }) end) end
@@ -655,11 +706,17 @@ function M.setup()
   on('up.turn_done', turn_rules)
   -- Esc / Ctrl-C: inside a tool call (is_interrupt) or between them (the Interrupt hook)
   local function aborted(e)
-    if ok('abort' .. tostring(e.sid), 2000) then fire('interrupted', function() juice.popup_session(e.sid, 'ABORTED', 'bad'); sound.play('thud') end) end
+    if ok('abort' .. tostring(e.sid), 2000) then
+      fire('interrupted', function() juice.popup_session(e.sid, 'ABORTED', 'bad'); sound.play('thud') end)
+      daemon_says('interrupted')
+    end
   end
   on('up.interrupt', aborted)
   on('Interrupt', aborted)
-  on('PreCompact', function() fire('memory_wipe', function() big('MEMORY WIPE', 'compacting context', 'boom', 1600, 3, 'glitch'); flash.strobe(nil, 3) end) end)
+  on('PreCompact', function()
+    fire('memory_wipe', function() big('MEMORY WIPE', 'compacting context', 'boom', 1600, 3, 'glitch'); flash.strobe(nil, 3) end)
+    daemon_says('memory_wipe')
+  end)
   on('SubagentStart', function(e)
     local rec = stats.sessions[e.sid]
     juice.popup_session(e.sid, '◆ SUBAGENT', 'info')

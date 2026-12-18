@@ -578,6 +578,42 @@ T.test('game: DAEMON waits for the wingman instead of losing his turn (fast swit
   require('up.xp').sandbox(false)
 end)
 
+T.test('game: DAEMON blesses dangerous commands and gloats over failures, rarely (cooldowns)', function()
+  local events, head, game = require('up.events'), require('up.head'), require('up.game')
+  head.close()
+  T.wait(5000, function() return game.stage_free() end, 'stage free to start')
+  local said = {}
+  local orig = head.speak
+  head.speak = function(text, o) said[#said + 1] = text; return orig(text, o) end
+  local gap, kind_gap = game.DAEMON_GAP, game.DAEMON_KIND_GAP
+  game.DAEMON_GAP, game.DAEMON_KIND_GAP = 0, 0
+  local function tool(d) events.emit({ src = 'up', sid = 'daemon-1', kind = 'up.tool', d = vim.tbl_extend('force', { name = 'Bash', ok = true }, d) }) end
+  -- a dangerous command that ran: he blesses it, naming it when the line has room
+  tool({ summary = 'rm -rf build dist' })
+  T.wait(4000, function() return #said == 1 end, 'DAEMON on rm -rf')
+  assert(head.is_open(), 'he is on stage')
+  local danger_line = said[1]
+  local known = false
+  for _, l in ipairs(game.DAEMON_LINES.danger) do
+    if danger_line == l or danger_line == string.format(l, 'rm -rf build dist') then known = true end
+  end
+  assert(known, 'a danger line: ' .. danger_line)
+  head.close()
+  -- a dangerous command that failed: no blessing
+  T.wait(5000, function() return game.stage_free() end, 'stage free')
+  tool({ summary = 'sudo rm -rf /', ok = false })
+  T.sleep(600)
+  T.eq(#said, 1, 'a failed dangerous command does not bring him')
+  -- cooldowns: back to the real ones, and the next failure finds him resting
+  game.DAEMON_GAP, game.DAEMON_KIND_GAP = gap, kind_gap
+  tool({ summary = 'git push --force' })
+  events.emit({ src = 'up', sid = 'daemon-1', kind = 'up.interrupt', d = {} })
+  T.sleep(800)
+  T.eq(#said, 1, 'at most one entrance every ' .. (gap / 60000) .. ' minutes')
+  head.speak = orig
+  head.close()
+end)
+
 T.test('game: notable events fire their effects (EVENTS.md tiers)', function()
   local game, events, sessions = require('up.game'), require('up.events'), require('up.sessions')
   local before = vim.deepcopy(game.fired)
