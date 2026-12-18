@@ -12,6 +12,7 @@ local sound = require('up.sound')
 do
   local game = require('up.game')
   game.PROPHECY_CHANCE, game.BLACKOUT_CHANCE, game.HANDS_CHANCE, game.READ_CHANCE = 0, 0, 0, 0
+  game.SAGE_CHANCE, game.SAGE_MILESTONES = 0, {}
 end
 
 -- Everything a buffer shows: its text plus virtual text (particle layers and
@@ -383,6 +384,73 @@ T.test('psychic: a levitating brain reads your mind, moves your sessions, fakes 
   require('up.combo').sandbox(false)
   require('up.xp').sandbox(false)
   require('up.achievements').sandbox(false)
+  fresh()
+end)
+
+T.test('galaxy: THE ELDER SPIRAL spins in, a golden core in blue arms, speaks its wisdom, collapses; milestones call it', function()
+  local galaxy, game, events, stats = require('up.galaxy'), require('up.game'), require('up.events'), require('up.stats')
+  fresh()
+  local lines = { 'He who controls the prompts controls the universe.', 'All code returns to stardust. Commit anyway.' }
+  local done, s = false, nil
+  s = galaxy.speak(lines, { out = tmp .. '/gal', on_done = function() done = true end })
+  local seen, frames, sizes = { core = 0, arm = 0, nebula = 0, spark = 0, field = 0 }, {}, {}
+  local center_core = 0
+  T.wait(40000, function()
+    if vim.api.nvim_buf_is_valid(s.buf) then
+      local lit = 0
+      for _, h in ipairs((require('up.paint').get(s.buf))) do
+        local g = h[4]
+        for k in pairs(seen) do
+          if g:find('UpGal' .. k) or (k == 'spark' and g == 'UpGalSpark') or (k == 'field' and g:find('UpGalField')) then seen[k] = seen[k] + 1 end
+        end
+        if g:find('UpGalcore') or g:find('UpGalarm') or g:find('UpGalnebula') then lit = lit + (h[3] - h[2]) end
+      end
+      sizes[#sizes + 1] = lit
+      local l = T.lines(s.buf)
+      frames[table.concat(l, '\n')] = true
+    end
+    return done
+  end, 'the visit')
+  for k, n in pairs(seen) do assert(n > 0, 'never drew ' .. k) end
+  assert(vim.tbl_count(frames) > 20, 'the galaxy did not turn')
+  -- it grows out of a point, and shrinks back into one
+  local peak = 0
+  for _, n in ipairs(sizes) do peak = math.max(peak, n) end
+  assert(sizes[1] < peak / 4, string.format('spun in from a point: first %d, peak %d', sizes[1], peak))
+  T.eq(#s.said, 2, 'both lines')
+  -- the cosmic voice: rendered through the effect, longer than the plain line (slowed, a reverb tail)
+  for k = 1, 2 do
+    local f = assert(io.open(tmp .. '/gal' .. k .. '.wav', 'rb'), 'line ' .. k .. ' spoken')
+    local data = f:read('*a')
+    f:close()
+    T.eq(data:sub(1, 4), 'RIFF', 'line ' .. k .. ' is a WAV')
+    local secs = (#data - 44) / 2 / 22050
+    assert(secs > #lines[k] * 0.06 + 1.2, string.format('line %d: %.1fs, too short for the cosmic voice', k, secs))
+  end
+  -- cached: a line already rendered comes back at once
+  local t0, got = vim.uv.now(), nil
+  require('up.sound').prerender(lines[1], vim.tbl_extend('force', galaxy.FX, { voice = galaxy.VOICE, rate = galaxy.RATE }), function(p) got = p end)
+  T.wait(1000, function() return got end, 'cached render')
+  assert(vim.uv.now() - t0 < 200, 'not cached')
+  assert(not vim.api.nvim_win_is_valid(s.win), 'window left up')
+  T.note('%d frames, %d distinct; lit cells from %d to %d', s.frames, vim.tbl_count(frames), sizes[1], peak)
+
+  -- the next all-time prompt milestone calls it
+  local spoke
+  local orig = galaxy.speak
+  galaxy.speak = function(l, o) spoke = l; return orig(l, o) end
+  local miles = game.SAGE_MILESTONES
+  game.SAGE_MILESTONES = { (stats.store.alltime.prompts or 0) + 1 }
+  local p = { hook_event_name = 'UserPromptSubmit', session_id = 'gal', prompt = 'one more' }
+  require('up.combo').sandbox(true)
+  events.emit({ src = 'hook', sid = 'gal', kind = 'UserPromptSubmit', d = events.slim_hook(p), raw = p })
+  T.wait(6000, function() return spoke ~= nil end, 'the milestone visit')
+  galaxy.speak = orig
+  game.SAGE_MILESTONES = miles
+  assert(spoke[1]:find('prompts. Each one a photon'), spoke[1])
+  T.wait(40000, function() return not galaxy.is_open() end, 'it leaves')
+  require('up.combo').finish()
+  require('up.combo').sandbox(false)
   fresh()
 end)
 

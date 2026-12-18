@@ -34,7 +34,7 @@ function M.roll(opts)
   vim.wo[cwin].winhighlight = 'NormalFloat:UpWingComm,FloatBorder:UpWingComm'
   -- one voice at a time: when DAEMON or the psychic is talking, the wingman
   -- still flies by and shows the comm line, but keeps radio silence
-  local talking = require('up.head').is_open() or require('up.psychic').is_open()
+  local talking = require('up.head').is_open() or require('up.psychic').is_open() or require('up.galaxy').is_open()
   M.flying = M.flying + 1
   if not opts.quiet and not talking then
     sound.play('zap')

@@ -155,6 +155,21 @@ M.effects = {
     local ph = 0
     return synth(0.15, function(_, p) ph = ph + 70 / RATE; return sine(ph) * 0.35 * (1 - p) ^ 2 end)
   end,
+  -- the Elder Spiral arrives: a soft major-ninth chord swelling out of nothing,
+  -- with a slow shimmer on top
+  cosmos = function()
+    local freqs = { 130.81, 196.0, 261.63, 329.63, 493.88, 587.33 } -- C G C E B D
+    local phs = { 0, 0, 0, 0, 0, 0 }
+    return synth(2.6, function(t, p)
+      local v = 0
+      for i, f in ipairs(freqs) do
+        phs[i] = phs[i] + f * (1 + 0.003 * math.sin(t * (2 + i))) / RATE
+        v = v + sine(phs[i]) / #freqs
+      end
+      local env = math.min(1, p / 0.45) * (1 - p) ^ 1.5
+      return v * 0.5 * env * (0.85 + 0.15 * math.sin(t * 11))
+    end)
+  end,
 }
 
 -- Rising pentatonic notes: note1..note16 for combo steps, tick1..tick16
@@ -222,9 +237,54 @@ function M.play(name, opts)
   end)
 end
 
+-- ---- speech through an effect (tools/voice_fx.py) ------------------------------------
+-- A line is rendered once (say, then numpy/scipy) to a cached WAV keyed by
+-- everything that shapes it, then played like any speech. M.prerender starts
+-- that early (the Elder Spiral renders its lines while it spins in).
+local fx_jobs = {} -- key -> callbacks waiting for that render
+local function fx_file(text, opts)
+  local key = vim.fn.sha256(table.concat({ opts.fx, opts.voice or '', tostring(opts.rate or ''), tostring(opts.fx_slow or ''), text }, '|'))
+  local dir = vim.fn.stdpath('cache') .. '/ultraprompt/voice'
+  vim.fn.mkdir(dir, 'p')
+  return dir .. '/' .. key:sub(1, 24) .. '.wav'
+end
+local function fx_cmd() return require('up').root .. '/.deps/pyenv/bin/python', require('up').root .. '/tools/voice_fx.py' end
+function M.fx_available()
+  local py, tool = fx_cmd()
+  return uv.fs_stat(py) ~= nil and uv.fs_stat(tool) ~= nil
+end
+
+-- Render `text` through opts.fx (cached); cb(path or nil) on the main loop.
+function M.prerender(text, opts, cb)
+  local p = fx_file(text, opts)
+  if uv.fs_stat(p) then
+    if cb then vim.schedule(function() cb(p) end) end
+    return
+  end
+  local job = fx_jobs[p]
+  if job then
+    if cb then job[#job + 1] = cb end
+    return
+  end
+  job = { cb }
+  fx_jobs[p] = job
+  local py, tool = fx_cmd()
+  local ok = pcall(vim.system, { py, '-I', tool, opts.fx, opts.voice or M.voice, tostring(opts.rate or 175), tostring(opts.fx_slow or 0.88), p, text },
+    { timeout = 30000 }, vim.schedule_wrap(function(r)
+      fx_jobs[p] = nil
+      local got = r.code == 0 and uv.fs_stat(p) and p or nil
+      for _, f in ipairs(job) do f(got) end
+    end))
+  if not ok then
+    fx_jobs[p] = nil
+    if cb then vim.schedule(function() cb(nil) end) end
+  end
+end
+
 -- Speak text. Interrupts any current speech. opts: { voice (a fixed name,
 -- never looked up), out (render to file instead of speaking), rate,
--- on_exit(code, ms) }. When muted (and not
+-- fx ('cosmic': through tools/voice_fx.py, falls back to the plain voice),
+-- fx_slow, on_exit(code, ms) }. When muted (and not
 -- rendering to a file) it fakes the duration so animations still run.
 -- Voices have a rank (opts.priority, default 1; DAEMON is 2). A line never
 -- cuts off a higher-ranked one: it waits until that one ends, and is dropped
@@ -262,6 +322,29 @@ function M.say(text, opts)
         if speech and speech.id == id then speech = nil end
         if opts.on_exit then opts.on_exit(0, 0) end
       end)
+    end)
+    return speech
+  end
+  if opts.fx and M.fx_available() then
+    local id = {}
+    speech = { id = id, priority = prio } -- rendering already counts as speaking
+    M.prerender(text, opts, function(p)
+      if not (speech and speech.id == id) then return end -- stopped meanwhile
+      if not p then -- the effect failed: the plain voice instead
+        speech = nil
+        return M.say(text, vim.tbl_extend('force', opts, { fx = false }))
+      end
+      if opts.out then -- render only
+        local ok = uv.fs_copyfile(p, opts.out)
+        speech = nil
+        if opts.on_exit then opts.on_exit(ok and 0 or 1, 0) end
+        return
+      end
+      local h = run('afplay', { p }, 60000, function(code, ms)
+        if speech and speech.id == id then speech = nil end
+        if opts.on_exit then opts.on_exit(code, ms) end
+      end)
+      speech = { handle = h, id = id, priority = prio }
     end)
     return speech
   end

@@ -95,6 +95,8 @@ M.LIST = {
   { id = 'prophet', name = 'Self-Fulfilling Prophecy', desc = 'Send the prompt the psychic foretold', rarity = 'rare', rule = 'prophecy_fulfilled' },
   { id = 'still', name = 'Hands Where I Can See Them', desc = 'Keep still while the psychic moves your sessions', rarity = 'rare', rule = 'telekinesis' },
   { id = 'fooled', name = 'It Was All a Dream', desc = 'Watch ULTRAPROMPT quit without you', rarity = 'epic', rule = 'blackout', secret = true },
+  -- the Elder Spiral
+  { id = 'sage', name = 'Cosmic Wisdom', desc = 'The Elder Spiral spoke to you', rarity = 'rare', rule = 'sage' },
   -- levels
   { id = 'lv5', name = 'Middle Management', desc = 'Reach level 5', rarity = 'rare', level = 5 },
   { id = 'lv10', name = 'Vibe Lord', desc = 'Reach level 10', rarity = 'epic', level = 10 },

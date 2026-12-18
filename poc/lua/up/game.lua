@@ -61,10 +61,20 @@ end
 local function meter_popup(text, hl) sidebar_popup('combo', text, hl) end
 -- one character on stage at a time
 local function stage_free()
-  return not (require('up.head').is_open() or require('up.psychic').is_open() or require('up.demo').running()
-    or require('up.wingman').flying > 0)
+  return not (require('up.head').is_open() or require('up.psychic').is_open() or require('up.galaxy').is_open()
+    or require('up.demo').running() or require('up.wingman').flying > 0)
 end
 M.stage_free = stage_free
+
+-- THE ELDER SPIRAL: a few words of cosmic wisdom, once the stage is free
+M.SAGE_CHANCE = 1 / 40 -- per prompt, after the day's 10th, at most every SAGE_GAP
+M.SAGE_GAP = 2 * 3600000
+M.SAGE_MILESTONES = { 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000 }
+local function sage(lines, delay)
+  vim.defer_fn(function()
+    if stage_free() then fire('sage', function() require('up.galaxy').speak(lines) end) end
+  end, delay or 2500)
+end
 
 -- after stats has seen the event
 local function on(kind, fn)
@@ -97,6 +107,13 @@ local function prompt_rules(e, raw)
     fire('welcome_back', function() banner.toast(string.format('welcome back · %d min away', math.floor((now - last_prompt_at) / 60)), { kind = 'info' }) end)
   end
   last_prompt_at = now
+  local total = stats.store.alltime.prompts or 0
+  if vim.tbl_contains(M.SAGE_MILESTONES, total) then
+    sage({ string.format('%s prompts. Each one a photon cast into the dark. A few of them even landed.', require('up.sidebar').commas(total)),
+      'He who controls the prompts controls the universe.' })
+  elseif stats.today().prompts >= 10 and math.random() < M.SAGE_CHANCE and ok('sage', M.SAGE_GAP) then
+    sage(nil, 4000)
+  end
   if #text > 10000 then fire('paste_bomb', function() juice.popup_session(e.sid, 'PASTE BOMB', 'bad') end)
   elseif #text > 1500 then fire('essay', function() juice.popup_session(e.sid, 'ESSAY', 'info') end)
   elseif words > 0 and words <= 3 then fire('lazy_prompt', function() juice.popup_session(e.sid, 'LAZY PROMPT', 'info') end) end
@@ -281,7 +298,11 @@ local function turn_rules(e)
   local ms, tools = t.ms or 0, t.tools or 0
   if tools >= 50 then fire('big_turn', function() big('BIG TURN', tools .. ' tool calls', 'streak', nil, 2, 'ticker') end)
   elseif tools >= 25 then fire('big_turn', function() big('BIG TURN', tools .. ' tool calls', 'combo', nil, 2, 'ticker') end) end
-  if ms >= 600000 then fire('marathon', function() big('MARATHON', string.format('%d min turn', math.floor(ms / 60000)), 'streak', nil, 2, 'ticker') end)
+  if ms >= 600000 then
+    fire('marathon', function() big('MARATHON', string.format('%d min turn', math.floor(ms / 60000)), 'streak', nil, 2, 'ticker') end)
+    if math.random() < M.SAGE_CHANCE * 20 and ok('sage', M.SAGE_GAP) then
+      sage(string.format('%d minutes. Patience, young prompter. Light from my rim takes a hundred thousand years to reach my heart.', math.floor(ms / 60000)))
+    end
   elseif ms > 0 and ms < 15000 and (t.added or 0) + (t.removed or 0) > 0 then
     fire('speedrun', function() juice.popup_session(sid, string.format('SPEEDRUN %.0fs', ms / 1000), 'gold') end)
   end

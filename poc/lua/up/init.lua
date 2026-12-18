@@ -120,6 +120,16 @@ function M.setup(opts)
       gag()
     end
   end, { nargs = '?', complete = function() return { 'read', 'hands', 'blackout', 'prophecy' } end })
+  cmd('UpSage', function(a)
+    local line = a.args ~= '' and a.args or nil
+    local demo = require('up.demo')
+    if demo.running() then
+      demo.stage('sage', function(done) require('up.galaxy').speak(line, { on_done = function() vim.defer_fn(done, 600) end }) end, 60000)
+    else
+      if require('up.head').is_open() then require('up.head').close() end
+      require('up.galaxy').speak(line)
+    end
+  end, { nargs = '?' })
   cmd('UpRoll', function(a) require('up.wingman').roll({ line = a.args ~= '' and a.args or nil }) end, { nargs = '?' })
   cmd('UpFlash',function() require('up.flash').pulse({ duration = 1500 }); require('up.flash').strobe(nil, 6) end, {})
   cmd('UpSound', function(a) require('up.sound').play(a.args ~= '' and a.args or 'combo') end, { nargs = '?', complete = function() return vim.tbl_keys(require('up.sound').effects) end })

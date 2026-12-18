@@ -14,7 +14,7 @@ our own history on disk.
 | 0 | ambient, happens constantly | a blip, a pulse, a card update |
 | 1 | small | toast, short sound, small flash |
 | 2 | notable | banner, sting, screen flash |
-| 3 | big | a character appears (DAEMON, wingman, the psychic…), strobe |
+| 3 | big | a character appears (DAEMON, wingman, the psychic, the Elder Spiral…), strobe |
 | 4 | legendary | everything at once, rare by design |
 
 **Source:** `hook` Claude Code hook · `otel` OpenTelemetry event/metric ·
@@ -185,6 +185,7 @@ Classified from the Bash command (and exit status), each with pass/fail.
 | blackout | an all-caps prompt: the app "quits" to a fake shell prompt (half the time, ≤ every 4h) | ~ | 3 | derived ✓ |
 | prophecy | 1 in 25 prompts after the day's 5th: the psychic names your next prompt's first word | ~ | 3 | derived ✓ |
 | prophecy fulfilled / failed | the next prompt starts with that word, or not | + / ~ | 3 / 1 | derived ✓ |
+| cosmic wisdom | all-time prompt milestones (100, 250, 500, 1k…), half of marathon turns, 1 in 40 prompts after the day's 10th (≤ every 2h): the Elder Spiral speaks | ~ | 3 | history ✓ |
 
 ## L. Ambient
 
