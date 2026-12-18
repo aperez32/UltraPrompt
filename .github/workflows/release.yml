@@ -27,8 +27,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # the official build the installer pins (seconds, where brew takes 20+ min on Intel)
       - name: Neovim
-        run: brew install neovim
+        run: |
+          case "$(uname -m)" in
+            arm64) ARCH=arm64; SHA=e7370c530d093f0e3091fb49a0251f541bfa2dcadc09f39acc78521e0f011c47 ;;
+            *) ARCH=x86_64; SHA=3762e9267659514fd361f3bed754be47ac28b416c4fa83098c88ff2a286eee79 ;;
+          esac
+          curl -fsSL -o /tmp/nvim.tar.gz "https://github.com/neovim/neovim/releases/download/v0.13.0/nvim-macos-$ARCH.tar.gz"
+          echo "$SHA  /tmp/nvim.tar.gz" | shasum -a 256 -c -
+          tar -xzf /tmp/nvim.tar.gz -C /tmp
+          echo "/tmp/nvim-macos-$ARCH/bin" >> "$GITHUB_PATH"
 
       - name: Build the third-party pieces
         run: scripts/deps.sh
