@@ -36,6 +36,10 @@ local function define_hl()
   set('UpCardFail', { fg = '#ff5c7a', bold = true })
   set('UpCardCost', { fg = '#ffd27a' })
   set('UpSidebarHead', { fg = '#000000', bg = '#22d3d0', bold = true })
+  set('UpSubHead', { fg = '#c792ea', bold = true })
+  set('UpSubRun', { fg = '#22d3d0' })
+  set('UpSubDone', { fg = '#2e9e62' })
+  set('UpSubFail', { fg = '#ff5c7a' })
 end
 define_hl()
 api.nvim_create_autocmd('ColorScheme', { callback = define_hl })
@@ -144,6 +148,52 @@ local function card(i, sess, rec, current, frame)
   return lines, hl
 end
 
+-- The session's subagents, under its card (nothing when it has none):
+--    ▸ ◆ 3 subagents · 2 running          collapsed (Alt-e / click / Enter)
+--    ▾ ◆ 3 subagents · 2 running          expanded:
+--      ├ ⠹ Explore · map the code…  12s
+--      └ ✓ general-purpose          41s
+local function subagent_tree(sess, frame)
+  local sub = require('up.subagents')
+  local n, running = sub.counts(sess.id)
+  if n == 0 then return {}, {} end
+  local open = sub.is_open(sess.id)
+  local head = string.format(' %s ◆ %d subagent%s', open and '▾' or '▸', n, n == 1 and '' or 's')
+  if running > 0 then head = head .. ' · ' .. running .. ' running' end
+  local lines, hl = { fit(head, M.width) }, {}
+  hl[#hl + 1] = { 1, 0, #lines[1], 'UpSubHead' }
+  if not open then return lines, hl end
+  local now = uv.now()
+  local list = sub.of(sess.id)
+  for k, a in ipairs(list) do
+    local icon = a.state == 'running' and SPIN[frame % #SPIN + 1] or a.state == 'failed' and '✗' or '✓'
+    local t = clock((a.t1 or now) - a.t0)
+    local what = a.type
+    if a.desc and a.desc ~= '' then what = what .. ' · ' .. a.desc:gsub('%s+', ' ')
+    elseif a.state == 'running' and a.last then what = what .. ' · ' .. a.last end
+    local lead = '   ' .. (k == #list and '└' or '├') .. ' ' .. icon .. ' '
+    local room = M.width - dw(lead) - dw(t) - 1
+    local row = lead .. fit(what, room) .. ' ' .. t
+    lines[#lines + 1] = row
+    local group = a.state == 'running' and 'UpSubRun' or a.state == 'failed' and 'UpSubFail' or 'UpSubDone'
+    hl[#hl + 1] = { #lines, 0, #row, 'UpCardText' }
+    local s = #('   ' .. (k == #list and '└' or '├') .. ' ')
+    hl[#hl + 1] = { #lines, s, s + #icon, group }
+    hl[#hl + 1] = { #lines, #row - #t, #row, 'UpCardDim' }
+  end
+  return lines, hl
+end
+
+-- Which session a sidebar line belongs to (1-based buffer row; the card or
+-- its subagent list). Used to expand by click / Enter.
+function M.sid_at(row)
+  local best, best_row
+  for sid, r in pairs(M.rows) do
+    if r < row and (not best_row or r > best_row) then best, best_row = sid, r end
+  end
+  return best
+end
+
 local function commas(x)
   local s = tostring(math.floor(x))
   while true do
@@ -236,6 +286,10 @@ function M.render(list, cur, buf)
     M.rows[sess.id] = base
     for _, l in ipairs(cl) do lines[#lines + 1] = l end
     for _, h in ipairs(ch) do hls[#hls + 1] = { base + h[1], h[2], h[3], h[4] } end
+    local tl, th = subagent_tree(sess, M.frame)
+    local tbase = #lines
+    for _, l in ipairs(tl) do lines[#lines + 1] = l end
+    for _, h in ipairs(th) do hls[#hls + 1] = { tbase + h[1], h[2], h[3], h[4] } end
   end
   -- Only touch the buffer when something visible changed: most renders
   -- (every event, every spinner tick) change nothing or only colors.

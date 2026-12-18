@@ -43,6 +43,20 @@ function M.open_sidebar()
   for k, v in pairs({ number = false, relativenumber = false, signcolumn = 'no', winfixwidth = true, cursorline = false, wrap = false, list = false }) do
     vim.wo[M.side_win][k] = v
   end
+  -- expand / collapse a session's subagents: Enter, Tab or za on its lines,
+  -- or a click (which then hands the keyboard back to the session)
+  local function toggle_here(back)
+    local sid = sidebar.sid_at(api.nvim_win_get_cursor(0)[1])
+    if sid then require('up.subagents').toggle(sid) end
+    if back and M.list[M.cur] then
+      api.nvim_set_current_win(M.main_win())
+      vim.cmd.startinsert()
+    end
+  end
+  for _, key in ipairs({ '<CR>', '<Tab>', 'za' }) do
+    vim.keymap.set('n', key, function() toggle_here(false) end, { buffer = M.side_buf, nowait = true })
+  end
+  vim.keymap.set('n', '<LeftRelease>', function() toggle_here(true) end, { buffer = M.side_buf })
   M.render()
 end
 
@@ -56,6 +70,7 @@ local function animating()
   if require('up.combo').active() then return true end -- the combo meter drains
   local xp = require('up.xp')
   if xp.last_level and vim.uv.now() - xp.last_level < 3000 then return true end -- level-up flash
+  if require('up.subagents').any_running() then return true end -- their spinners and timers
   for _, s in ipairs(M.list) do
     local rec = stats.sessions[s.id]
     if not s.exited and rec and (rec.state == 'busy' or rec.state == 'waiting') then return true end

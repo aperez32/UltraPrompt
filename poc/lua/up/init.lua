@@ -10,7 +10,7 @@ function M.setup(opts)
   vim.o.laststatus = 3
   vim.o.showmode = false
   vim.o.shortmess = vim.o.shortmess .. 'I'
-  vim.o.statusline = [[ ULTRAPROMPT ▸ %{get(b:, 'up_name', expand('%:t'))}%=Alt-n new · Alt-x close · Alt-j/k switch · Alt-s stats · Alt-a achievements · Alt-r restart · Alt-q quit ]]
+  vim.o.statusline = [[ ULTRAPROMPT ▸ %{get(b:, 'up_name', expand('%:t'))}%=Alt-n new · Alt-x close · Alt-j/k switch · Alt-s stats · Alt-e subagents · Alt-a achievements · Alt-r restart · Alt-q quit ]]
 
   local sessions = require('up.sessions')
   local telemetry = require('up.telemetry')
@@ -22,6 +22,7 @@ function M.setup(opts)
   require('up.alerts').setup()
   require('up.movers').setup()
   require('up.human').setup()
+  require('up.subagents').setup()
   -- what the installed agent CLIs support (e.g. Claude Code's hook events by
   -- version), probed in the background
   for _, a in ipairs(require('up.agents').all()) do
@@ -47,6 +48,11 @@ function M.setup(opts)
   for i = 1, 9 do map({ 'n', 't' }, '<A-' .. i .. '>', function() sessions.switch(i, you) end, { desc = 'session ' .. i }) end
   map({ 'n', 't' }, '<A-s>', function() require('up.dashboard').toggle() end, { desc = 'telemetry dashboard' })
   map({ 'n', 't' }, '<A-a>', function() require('up.achievements').toggle_list() end, { desc = 'achievements' })
+  local function toggle_subagents()
+    local s = sessions.current()
+    if s then require('up.subagents').toggle(s.id) end
+  end
+  map({ 'n', 't' }, '<A-e>', toggle_subagents, { desc = "expand / collapse the current session's subagents" })
   -- Alt-n asks which installed agent to start (or opens the one you used last
   -- after "don't ask again"); Alt-Shift-n always asks
   local function new_session(opts)
@@ -144,6 +150,7 @@ function M.setup(opts)
   cmd('UpSlots', function(a) require('up.slots').pull({ outcome = a.args ~= '' and a.args or nil }) end,
     { nargs = '?', complete = function() return { 'jackpot', 'triple', 'pair', 'near', 'loss' } end })
   cmd('UpStats', function() require('up.dashboard').toggle() end, {})
+  cmd('UpSubagents', toggle_subagents, { desc = "expand / collapse the current session's subagents" })
   cmd('UpFake', function(a) sessions.open_sidebar(); require('up.demo').fake({ name = a.args ~= '' and a.args or 'fake' }) end, { nargs = '?' })
 end
 
