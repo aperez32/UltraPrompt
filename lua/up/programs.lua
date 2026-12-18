@@ -32,11 +32,11 @@ function M.open(cmd, opts)
   return p
 end
 
--- a1k0n's original donut.c (built by poc/deps.sh). It draws a fixed 80x22
+-- a1k0n's original donut.c (built by scripts/deps.sh). It draws a fixed 80x22
 -- frame and emits 23 newlines, so the window is 80x24 to avoid scrolling.
 function M.donut(opts)
   local bin = require('up').root .. '/.deps/donut/donut'
-  assert(vim.uv.fs_stat(bin), 'run poc/deps.sh first')
+  assert(vim.uv.fs_stat(bin), 'run scripts/deps.sh first')
   return M.open({ bin }, vim.tbl_extend('keep', opts or {}, { title = ' ◎ ', width = 80, height = 24 }))
 end
 

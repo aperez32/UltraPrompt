@@ -1,0 +1,88 @@
+#!/bin/sh
+# ULTRAPROMPT: run coding agents inside an arcade.
+#
+#   ultraprompt                    the app
+#   ultraprompt --demo             demo 1, the workday: fake agents, no tokens, its own history
+#   ultraprompt --demo2            demo 2, chaos mode
+#   ultraprompt --resume [id|last] continue an agent session in here
+#   ultraprompt --continue         reopen the sessions you had up last time
+#   ultraprompt --help
+#
+# Neovim runs with its own config, data and state (NVIM_APPNAME=ultraprompt),
+# so your own Neovim setup is never touched. UP_NVIM picks the nvim binary.
+#
+# Alt-r inside restarts in place: ULTRAPROMPT saves its sessions and exits
+# with code 75; this script starts it again and the sessions resume.
+
+# The repo root, also when this script is reached through a symlink
+# (e.g. ~/.local/bin/ultraprompt).
+self="$0"
+while [ -L "$self" ]; do
+  link="$(readlink "$self")"
+  case "$link" in
+    /*) self="$link" ;;
+    *) self="$(dirname "$self")/$link" ;;
+  esac
+done
+ROOT="$(cd "$(dirname "$self")/.." && pwd)"
+NVIM="${UP_NVIM:-nvim}"
+RESTART=75
+
+usage() {
+  sed -n '3,9s/^#   //p' "$self"
+}
+
+# One-time move from the proof-of-concept's name: keeps XP, achievements,
+# stats and saved sessions.
+migrate() {
+  for base in "${XDG_STATE_HOME:-$HOME/.local/state}" "${XDG_DATA_HOME:-$HOME/.local/share}" "${XDG_CACHE_HOME:-$HOME/.cache}"; do
+    if [ -d "$base/ultraprompt-poc" ] && [ ! -e "$base/ultraprompt" ]; then
+      mv "$base/ultraprompt-poc" "$base/ultraprompt"
+    fi
+  done
+}
+
+run() {
+  while :; do
+    "$NVIM" -u "$ROOT/init.lua" "$@"
+    code=$?
+    [ "$code" -eq "$RESTART" ] || exit "$code"
+    set -- # come back plain: the new instance resumes the saved sessions
+  done
+}
+
+if ! command -v "$NVIM" >/dev/null 2>&1; then
+  echo "ultraprompt: needs Neovim 0.12 or newer ('$NVIM' not found)" >&2
+  exit 1
+fi
+
+case "${1:-}" in
+  -h|--help)
+    usage
+    exit 0
+    ;;
+  --resume)
+    # pick (or name) an agent session to continue here
+    shift
+    WHICH="${1:-}"; [ -n "$WHICH" ] && shift
+    migrate
+    export NVIM_APPNAME=ultraprompt
+    run -c "UpResume $WHICH" "$@"
+    ;;
+  --continue)
+    # reopen the sessions you had up last time
+    shift
+    migrate
+    export NVIM_APPNAME=ultraprompt
+    run -c "UpContinue" "$@"
+    ;;
+  --demo|--demo1|--demo2)
+    N=1; [ "$1" = "--demo2" ] && N=2
+    shift
+    export UP_DEMO=1 UP_NO_IDE=1 NVIM_APPNAME=ultraprompt-demo
+    run -c "lua require('up.demo').run({ which = $N })" "$@"
+    ;;
+esac
+migrate
+export NVIM_APPNAME=ultraprompt
+run "$@"

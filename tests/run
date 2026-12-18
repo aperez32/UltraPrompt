@@ -1,0 +1,7 @@
+#!/bin/sh
+# Usage: tests/run features|claude|agent_<name>   (headless; UP_MUTE=1 by default;
+#        UP_ONLY=<text>[,<text>] runs only the tests whose name contains one)
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+SUITE="${1:-features}"
+# UP_TEST_APP: a separate Neovim state dir, so suites can run side by side
+UP_MUTE="${UP_MUTE-1}" NVIM_APPNAME="${UP_TEST_APP:-ultraprompt-test}" exec nvim --headless -u "$DIR/init.lua" -c "luafile $DIR/tests/$SUITE.lua"

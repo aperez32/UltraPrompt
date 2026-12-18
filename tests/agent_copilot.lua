@@ -1,5 +1,5 @@
 -- GitHub Copilot CLI adapter checks, no Copilot needed (and no tokens spent).
--- Run: UP_TEST_APP=ultraprompt-test-copilot poc/tests/run agent_copilot
+-- Run: UP_TEST_APP=ultraprompt-test-copilot tests/run agent_copilot
 --
 -- The hook payloads below were recorded from copilot 1.0.128 (paths shortened).
 local T = dofile(vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h') .. '/lib.lua')

@@ -1,5 +1,5 @@
 -- Proof-of-concept checks for each effect, no Claude needed.
--- Run: poc/tests/run features
+-- Run: tests/run features
 local T = dofile(vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h') .. '/lib.lua')
 local api = vim.api
 local uv = vim.uv

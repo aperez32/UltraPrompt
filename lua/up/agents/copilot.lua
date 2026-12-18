@@ -1,7 +1,7 @@
 -- GitHub Copilot CLI adapter: the real interactive `copilot`, wired to our
 -- telemetry.
 --
---   hooks   a static plugin (poc/agents/copilot/plugin), loaded for our
+--   hooks   a static plugin (agents/copilot/plugin), loaded for our
 --           sessions only with `--plugin-dir`. Its command hooks run the
 --           shared hook shim (up.telemetry.hook_shim), which POSTs each event
 --           to /hook/copilot and always exits 0: a preToolUse hook that fails
@@ -38,7 +38,7 @@ M.EVENTS = {
   'Notification', 'Stop', 'ErrorOccurred', 'SubagentStart', 'SubagentStop', 'PreCompact', 'SessionEnd',
 }
 
--- poc/agents/copilot/plugin, next to this repo's lua/ folder
+-- agents/copilot/plugin, next to this repo's lua/ folder
 M.PLUGIN = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h:h:h') .. '/agents/copilot/plugin'
 
 -- What hooks/hooks.json in the plugin holds (the static file is checked

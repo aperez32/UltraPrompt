@@ -1,5 +1,5 @@
 -- Cursor CLI adapter checks, no Cursor needed (and no tokens spent).
--- Run: UP_TEST_APP=ultraprompt-test-cursor poc/tests/run agent_cursor
+-- Run: UP_TEST_APP=ultraprompt-test-cursor tests/run agent_cursor
 --
 -- The hook payloads, transcript lines and screen text below were recorded
 -- live from cursor-agent 2026.12.15 run through ULTRAPROMPT (email, home and

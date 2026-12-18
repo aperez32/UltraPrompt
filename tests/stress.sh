@@ -7,7 +7,7 @@ OUT="${TMPDIR:-/tmp}/up-stress-$$.json"
 NAME="up-stress-$$"
 SECS="${1:-10}"
 tmux new-session -d -s "$NAME" -x 180 -y 50 \
-  "UP_MUTE=1 UP_NO_IDE=1 UP_TMUX=$NAME UP_STRESS_OUT=$OUT UP_STRESS_SECS=$SECS NVIM_APPNAME=ultraprompt-poc-test nvim -u '$DIR/init.lua' -c 'luafile $DIR/tests/stress.lua'"
+  "UP_MUTE=1 UP_NO_IDE=1 UP_TMUX=$NAME UP_STRESS_OUT=$OUT UP_STRESS_SECS=$SECS NVIM_APPNAME=ultraprompt-test nvim -u '$DIR/init.lua' -c 'luafile $DIR/tests/stress.lua'"
 sleep 2
 PID=$(pgrep -f "luafile $DIR/tests/stress.lua" | head -1)
 CPU=""

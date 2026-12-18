@@ -5,7 +5,7 @@
 --   id      we choose it: `--new-session-id <uuid>` (a hidden flag: "Create a
 --           new session with a caller-provided ID"), and `--resume <id>` brings
 --           it back. Our ids are UUIDv4, which is what it accepts.
---   hooks   a static plugin (poc/agents/cursor/ultraprompt), loaded for our
+--   hooks   a static plugin (agents/cursor/ultraprompt), loaded for our
 --           sessions only with `--plugin-dir`. Its command hooks run the
 --           shared hook shim, which POSTs to /hook/cursor and always exits 0.
 --           ~/.cursor/hooks.json and the project's .cursor/hooks.json are
@@ -56,7 +56,7 @@ M.EVENTS = {
   'afterFileEdit', 'subagentStart', 'subagentStop', 'preCompact', 'stop', 'sessionEnd',
 }
 
--- poc/agents/cursor/ultraprompt (the folder name is the plugin's name)
+-- agents/cursor/ultraprompt (the folder name is the plugin's name)
 M.PLUGIN = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h:h:h:h') .. '/agents/cursor/ultraprompt'
 
 -- What hooks/hooks.json in the plugin holds (the tests check the static file

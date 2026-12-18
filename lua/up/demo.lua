@@ -1,11 +1,11 @@
 -- The demos: three fake agents (tools/fake_agent.py) do scripted work while
 -- everything we have reacts to their telemetry. No model, no tokens.
 --
---   demo 1, the workday (:UpDemo, `poc/ultraprompt --demo`): sidebar cards,
+--   demo 1, the workday (:UpDemo, `bin/ultraprompt --demo`): sidebar cards,
 --     alerts, a permission ask DAEMON makes you approve, red -> green, the
 --     donut, the psychic moving your sessions with its mind, slot near miss +
 --     jackpot, wingman, KILL STREAK, a prophecy fulfilled, dashboard
---   demo 2, chaos mode (:UpDemo 2, `poc/ultraprompt --demo2`): a combo
+--   demo 2, chaos mode (:UpDemo 2, `bin/ultraprompt --demo2`): a combo
 --     chained to x13 (wingman, coins, strobe), a release shipped (FIRST TRY,
 --     FLAWLESS, COMMITTED, SHIPPED, PR OPENED), a build wrecked (TILT, rm -rf,
 --     HUGE EDIT, MONSTER DIFF, DEMOLITION, BIG TURN), a deep thinker (research,

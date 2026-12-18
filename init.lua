@@ -1,4 +1,4 @@
--- Entry point: nvim -u poc/init.lua (see poc/ultraprompt).
+-- Entry point: nvim -u init.lua (see bin/ultraprompt).
 local root = vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h')
 vim.opt.rtp:prepend(root)
 local deps = root .. '/.deps/claudecode.nvim'

@@ -1,8 +1,9 @@
 node_modules/
 .DS_Store
 __pycache__/
-poc/.deps
-poc/.sandbox/
+# third-party pieces built by scripts/deps.sh, and test scratch
+/.deps
+/.sandbox/
 
 # Claude Code: worktrees other sessions work in, and personal settings
 .claude/worktrees/

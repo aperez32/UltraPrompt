@@ -1,5 +1,5 @@
 -- Proof-of-concept checks against the real interactive `claude` (haiku, a few
--- tiny prompts). Run: poc/tests/run claude
+-- tiny prompts). Run: tests/run claude
 local T = dofile(vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h') .. '/lib.lua')
 local api = vim.api
 local uv = vim.uv
@@ -44,7 +44,7 @@ local function start(name, args)
   local ok, err = pcall(T.wait, 45000, function()
     -- The user approved trusting the sandbox folder (and only that folder).
     local scr = screen(s)
-    if scr:find('trust this folder') and scr:find('poc/%.sandbox') then
+    if scr:find('trust this folder') and scr:find('/%.sandbox') then
       if scr:find('❯ Yes, I trust') then sessions.send_keys(s, '<CR>')
       elseif scr:find('❯ No, exit') then sessions.send_keys(s, '<Down>') end
       return false

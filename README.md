@@ -5,12 +5,12 @@ the overstimulating layer: sounds, banners, flashing colors, a 3D villain,
 a barrel-rolling wingman, a fourth-wall psychic, a galaxy sage, and telemetry from Claude Code hooks.
 
 ```sh
-poc/deps.sh               # fetch + build third-party pieces into poc/.deps
-poc/ultraprompt           # NVIM_APPNAME=ultraprompt-poc nvim -u poc/init.lua
-poc/ultraprompt --demo    # demo 1, the workday: fake agents, no tokens, its own history
-poc/ultraprompt --demo2   # demo 2, chaos mode
-poc/ultraprompt --continue          # reopen the sessions you had up last time
-poc/ultraprompt --resume [id|last]  # continue a Claude Code session in here (picker without an id)
+scripts/deps.sh               # fetch + build third-party pieces into .deps
+bin/ultraprompt           # NVIM_APPNAME=ultraprompt nvim -u init.lua
+bin/ultraprompt --demo    # demo 1, the workday: fake agents, no tokens, its own history
+bin/ultraprompt --demo2   # demo 2, chaos mode
+bin/ultraprompt --continue          # reopen the sessions you had up last time
+bin/ultraprompt --resume [id|last]  # continue a Claude Code session in here (picker without an id)
 ```
 
 Commands: `:UpClaude [dir]` (new Claude session), `:UpNew <agent> [dir]` (new session with any agent), `:UpResume [id|last]` (continue an existing one here), `:UpContinue` (all of last time's), `:UpClose[!]`, `:UpStats` (telemetry dashboard),
@@ -27,12 +27,12 @@ forces it through: SEND NOW.
 
 ## Bring a session in
 
-`poc/ultraprompt --continue` (or Alt-c / `:UpContinue`) reopens the whole set of
+`bin/ultraprompt --continue` (or Alt-c / `:UpContinue`) reopens the whole set of
 Claude sessions you had up last time, in order, with the same one in front.
 The set is saved whenever sessions open, close or exit, and on quit (quitting
 with none open keeps the previous set); a plain start offers it.
 
-`:UpResume` (or `poc/ultraprompt --resume`) lists your recent Claude Code
+`:UpResume` (or `bin/ultraprompt --resume`) lists your recent Claude Code
 sessions from `~/.claude/projects` (newest first, with project and title) and
 continues the one you pick here with `claude --resume <id>`, in its own folder,
 with our hooks, telemetry and a sidebar card like any session. `:UpResume <id>`
@@ -82,9 +82,9 @@ session's card, the sidebar header names it, and a surge (≥ 3× normal) toasts
 
 ## The game layer
 
-`lua/up/game.lua` pairs the notable events in [EVENTS.md](EVENTS.md) with
+`lua/up/game.lua` pairs the notable events in [EVENTS.md](docs/EVENTS.md) with
 effects by tier, each rule with a cooldown, using the tactics in
-[TACTICS.md](TACTICS.md):
+[TACTICS.md](docs/TACTICS.md):
 
 - **combo meter** (`combo.lua`): prompts within 90s of each other chain a
   combo (rising notes, COMBO ×3/5/8/13/21 banners, coins, the wingman at ×8);
@@ -172,14 +172,14 @@ transcripts, no model), each about a minute. The fake agents report the same
 hooks, OpenTelemetry and status line a real Claude Code session does, through
 the real pipeline, so everything on screen is the real thing reacting.
 
-- **Demo 1, the workday** (`poc/ultraprompt --demo`, `:UpDemo`): three agents
+- **Demo 1, the workday** (`bin/ultraprompt --demo`, `:UpDemo`): three agents
   get prompts; sidebar cards, done / needs-you / failed alerts, a BIG EDIT,
   the donut while they all work, the psychic switching your sessions with
   its mind, DAEMON demanding you approve `terraform apply`, TESTS RED then
   GREEN, a slot near miss, DOUBLE KILL, then the wingman, KILL STREAK,
   DAEMON's verdict, the psychic foretelling "ship it" (PROPHECY FULFILLED), a
   jackpot and the dashboard.
-- **Demo 2, chaos mode** (`poc/ultraprompt --demo2`, `:UpDemo 2`): prompts
+- **Demo 2, chaos mode** (`bin/ultraprompt --demo2`, `:UpDemo 2`): prompts
   chained to COMBO ×13 (HEATING UP, ON FIRE, RAMPAGE with the wingman,
   GODLIKE), lazy / all-caps / polite / essay prompts (the all-caps one makes
   the psychic fake a quit to your shell), an interrupt. A shipper
@@ -227,10 +227,10 @@ too, keeping swap files if there were unsaved edits.
 ## Tests
 
 ```sh
-poc/tests/run features   # effects, sessions, keys, cleanup, fake agent, both demos (headless, muted)
-UP_ONLY=slots poc/tests/run features   # only the tests whose name contains "slots"
-poc/tests/bench.sh       # CPU, child CPU, main-loop lag and Lua heap per scenario in the real TUI
-poc/tests/run claude     # real Claude Code: hooks, Shift-Enter, status line, claudecode.nvim (haiku, a few cents)
-poc/tests/stress.sh      # everything at once in a real TUI under tmux: lag, key latency, CPU
-python3 poc/tools/ansi2png.py capture.ansi out.png   # look at a `tmux capture-pane -e` frame
+tests/run features   # effects, sessions, keys, cleanup, fake agent, both demos (headless, muted)
+UP_ONLY=slots tests/run features   # only the tests whose name contains "slots"
+tests/bench.sh       # CPU, child CPU, main-loop lag and Lua heap per scenario in the real TUI
+tests/run claude     # real Claude Code: hooks, Shift-Enter, status line, claudecode.nvim (haiku, a few cents)
+tests/stress.sh      # everything at once in a real TUI under tmux: lag, key latency, CPU
+python3 tools/ansi2png.py capture.ansi out.png   # look at a `tmux capture-pane -e` frame
 ```

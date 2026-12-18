@@ -1,7 +1,7 @@
 -- The Codex CLI adapter, with no real `codex` run: its launch arguments,
 -- recorded hook payloads (from a codex 0.178 session against a scripted fake
 -- model) posted through the real hook shim, and the session store on fixture
--- rollouts. Run: UP_TEST_APP=ultraprompt-test-codex poc/tests/run agent_codex
+-- rollouts. Run: UP_TEST_APP=ultraprompt-test-codex tests/run agent_codex
 local T = dofile(vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h') .. '/lib.lua')
 local uv = vim.uv
 local root = require('up').root

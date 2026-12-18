@@ -6,7 +6,7 @@
 --   Alt-q  quit. If an agent is mid-turn or waiting on you, it asks first
 --          (Alt-q again within 3s).
 --   Alt-r  restart in place: the open agent sessions are saved, ULTRAPROMPT
---          exits with RESTART_CODE, the poc/ultraprompt launcher starts it
+--          exits with RESTART_CODE, the bin/ultraprompt launcher starts it
 --          again, and the new instance resumes each session (e.g. claude
 --          --resume keeps the conversation). For picking up code changes.
 
@@ -159,7 +159,7 @@ function M.workspace()
   return ok and type(d) == 'table' and d or nil
 end
 
--- :UpContinue / Alt-c / poc/ultraprompt --continue
+-- :UpContinue / Alt-c / bin/ultraprompt --continue
 function M.continue()
   local ws = M.workspace()
   local list = ws and ws.sessions or {}

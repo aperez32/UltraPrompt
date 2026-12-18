@@ -4,7 +4,7 @@
 -- Fixtures were recorded from agy 1.5.32 (gemini-4-hydrogen-low) run through
 -- ULTRAPROMPT, paths and email scrubbed. Derived from recorded ones, for events
 -- the probe didn't produce: stop_canceled, stop_error, sub_*, pre_ask_question.
--- Run: UP_TEST_APP=ultraprompt-test-antigravity poc/tests/run agent_antigravity
+-- Run: UP_TEST_APP=ultraprompt-test-antigravity tests/run agent_antigravity
 local T = dofile(vim.fn.fnamemodify(debug.getinfo(1, 'S').source:sub(2), ':p:h') .. '/lib.lua')
 local tmp = vim.fn.tempname()
 vim.fn.mkdir(tmp, 'p')

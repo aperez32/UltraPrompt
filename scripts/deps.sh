@@ -1,5 +1,5 @@
 #!/bin/sh
-# Fetch and build third-party pieces into poc/.deps (not committed):
+# Fetch and build third-party pieces into .deps (not committed):
 #   - claudecode.nvim (coder, MIT): Claude Code's IDE protocol for Neovim
 #   - donut.c (Andy Sloane / a1k0n, 2006): the original donut-shaped C,
 #     extracted verbatim from https://www.a1k0n.net/2006/09/15/obfuscated-c-donut.html
@@ -10,7 +10,7 @@
 #   - MediaPipe canonical face mesh (Google, Apache-2.0): DAEMON's face, smoothed and
 #     given an opening jaw by tools/make_face.py (trimesh, MIT)
 set -e
-DIR="$(cd "$(dirname "$0")" && pwd)"
+DIR="$(cd "$(dirname "$0")/.." && pwd)" # the repo root (this script lives in scripts/)
 DEPS="$DIR/.deps"
 MODELS="$DEPS/models"
 mkdir -p "$DEPS" "$MODELS"
