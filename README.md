@@ -17,26 +17,26 @@ work. Only the confetti is fake.
 ## Quick start
 
 ```sh
-git clone https://github.com/aperez32/UltraPrompt.git ultraprompt
-cd ultraprompt
-scripts/deps.sh          # fetch and build the third-party pieces into .deps/
-bin/ultraprompt doctor   # check Neovim, agents, your terminal and the Alt key
-bin/ultraprompt --demo   # a minute-long demo with fake agents: free, no account needed
-bin/ultraprompt          # the real thing, in any folder
+curl -fsSL https://raw.githubusercontent.com/aperez32/UltraPrompt/master/install.sh | sh
+ultraprompt --demo   # a minute-long demo with fake agents: free, no account needed
+ultraprompt          # the real thing, in any folder; Alt-n starts an agent
 ```
 
-Put `bin/ultraprompt` on your PATH (e.g. `ln -s "$PWD/bin/ultraprompt" ~/.local/bin/`)
-to start it anywhere. Press **Alt-n** to start an agent.
+The installer uses your Neovim if it's 0.12 or newer, or downloads Neovim
+0.13 into its own folder (checksum verified). It installs into
+`~/.local/share/ultraprompt`, puts `ultraprompt` in `~/.local/bin`, and finishes
+with `ultraprompt doctor`. Run it again to update. Uninstall:
+`rm -rf ~/.local/share/ultraprompt ~/.local/bin/ultraprompt`.
 
-**Needs:** Neovim 0.12 or newer, at least one agent CLI below, and a terminal
-that sends Alt (on macOS turn on "Option as Alt/Meta": Ghostty
-`macos-option-as-alt = true`, iTerm2 and Terminal.app in the profile's
-keyboard settings; `ultraprompt doctor` tests it and names the fix). `scripts/deps.sh` also needs git, curl, a C compiler,
-make, unzip and Python 3. Your own Neovim config is never touched: ULTRAPROMPT
-runs with its own (`NVIM_APPNAME=ultraprompt`).
+**Needs:** macOS with Apple's Command Line Tools (`xcode-select --install`),
+at least one agent CLI below, and a terminal that sends Alt: on a Mac, turn on
+"Option as Alt/Meta" (Ghostty `macos-option-as-alt = true`; iTerm2 and
+Terminal.app in the profile's keyboard settings). `ultraprompt doctor` tests
+the Alt key and names the fix for your terminal. Your own Neovim config is
+never touched: ULTRAPROMPT runs with its own (`NVIM_APPNAME=ultraprompt`).
 
-**Platforms:** macOS. Linux runs, but sound, speech and desktop notifications
-are macOS-only for now.
+**From a clone:** `git clone https://github.com/aperez32/UltraPrompt.git && cd UltraPrompt && ./install.sh`,
+or skip installing: `scripts/deps.sh`, then run `bin/ultraprompt` from the clone.
 
 ## Agents
 
