@@ -29,7 +29,8 @@ The installer downloads a prebuilt ULTRAPROMPT for your Mac (about 3 MB,
 checksum verified): nothing to compile, no Python, no Xcode tools. It uses
 your Neovim if it's 0.12 or newer, or downloads Neovim 0.13 into its own
 folder. It installs into `~/.local/share/ultraprompt`, puts `ultraprompt` in
-`~/.local/bin`, and finishes with `ultraprompt doctor`. Run it again to update.
+`~/.local/bin`, and finishes with `ultraprompt doctor`. `ultraprompt update` installs a
+newer release; once a day ULTRAPROMPT checks for one and says so (`UP_NO_UPDATE_CHECK=1` turns that off).
 Uninstall: `rm -rf ~/.local/share/ultraprompt ~/.local/bin/ultraprompt`.
 
 **Needs:** macOS 12 or newer,

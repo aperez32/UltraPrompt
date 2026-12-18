@@ -7,6 +7,7 @@
 #   ultraprompt --resume [id|last] continue an agent session in here
 #   ultraprompt --continue         reopen the sessions you had up last time
 #   ultraprompt doctor             check this machine: Neovim, built pieces, agents, terminal, Alt key
+#   ultraprompt update             install the latest release (re-runs the installer)
 #   ultraprompt --version
 #   ultraprompt --help
 #
@@ -31,7 +32,7 @@ NVIM="${UP_NVIM:-nvim}"
 RESTART=75
 
 usage() {
-  sed -n '3,11s/^#   //p' "$self"
+  sed -n '3,12s/^#   //p' "$self"
 }
 
 # One-time move from the proof-of-concept's name: keeps XP, achievements,
@@ -52,6 +53,29 @@ run() {
     set -- # come back plain: the new instance resumes the saved sessions
   done
 }
+
+# `ultraprompt update`: an installed release re-runs the installer for its
+# own install folder (.../versions/<v> -> ...); a source checkout says so.
+if [ "${1:-}" = update ]; then
+  if [ ! -f "$ROOT/VERSION" ]; then
+    echo "ultraprompt: this is a source checkout ($ROOT): update it with git pull" >&2
+    exit 1
+  fi
+  # the folders it was installed with (set by the installer's command), else
+  # the install folder this release sits in (.../versions/<v> -> ...)
+  export ULTRAPROMPT_HOME="${ULTRAPROMPT_HOME:-$(dirname "$(dirname "$(cd "$ROOT" && pwd -P)")")}"
+  echo "ultraprompt: updating $(cat "$ROOT/VERSION") in $ULTRAPROMPT_HOME"
+  tmp="$(mktemp)"
+  if ! curl -fsSL -o "$tmp" "https://raw.githubusercontent.com/aperez32/UltraPrompt/master/install.sh"; then
+    rm -f "$tmp"
+    echo "ultraprompt: couldn't download the installer (offline?)" >&2
+    exit 1
+  fi
+  sh "$tmp"
+  code=$?
+  rm -f "$tmp"
+  exit $code
+fi
 
 if ! command -v "$NVIM" >/dev/null 2>&1; then
   echo "ultraprompt: needs Neovim 0.12 or newer ('$NVIM' not found)" >&2

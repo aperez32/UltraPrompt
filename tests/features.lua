@@ -1084,6 +1084,46 @@ T.test('telemetry: hooks arrive over HTTP; wrong token is rejected', function()
   assert(cmd:find('--resume abc', 1, true) and cmd:find('--model haiku', 1, true), cmd)
 end)
 
+T.test('update: versions compare, a newer release toasts once a day, source checkouts are left alone', function()
+  local update, banner = require('up.update'), require('up.banner')
+  T.eq(update.newer('v0.1.10', 'v0.1.9'), true, '10 > 9, not text order')
+  T.eq(update.newer('v0.2.0', 'v0.1.99'), true, 'minor beats patch')
+  T.eq(update.newer('v0.1.1', 'v0.1.1'), false, 'same is not newer')
+  T.eq(update.newer('v0.1.0', 'v0.1.1'), false, 'older is not newer')
+  T.eq(update.newer('garbage', 'v0.1.1'), false, 'unparsable is never newer')
+  local toasts = {}
+  local orig_toast, orig_fetch, orig_current = banner.toast, update.fetch_latest, update.current
+  banner.toast = function(t) toasts[#toasts + 1] = t end
+  local fetched = 0
+  update.fetch_latest = function(cb) fetched = fetched + 1; cb('v9.9.9') end
+  os.remove(vim.fn.stdpath('state') .. '/update.json')
+  -- a source checkout (no VERSION): nothing at all
+  update.current = function() return nil end
+  update.check()
+  T.eq(fetched, 0, 'source checkout: no network')
+  -- an installed release: looks, toasts, then not again the same day
+  update.current = function() return 'v0.1.1' end
+  update.check()
+  T.wait(1000, function() return #toasts == 1 end, 'toast')
+  assert(toasts[1]:find('v9.9.9 is out') and toasts[1]:find('ultraprompt update'), toasts[1])
+  update.check()
+  T.eq(fetched, 1, 'once a day')
+  update.check({ force = true })
+  T.eq(fetched, 2, 'force looks again')
+  -- up to date: no toast
+  update.fetch_latest = function(cb) cb('v0.1.1') end
+  local n = #toasts
+  update.check({ force = true })
+  T.sleep(100)
+  T.eq(#toasts, n, 'no toast when current')
+  vim.env.UP_NO_UPDATE_CHECK = '1'
+  update.check({ force = true })
+  T.eq(#toasts, n, 'turned off')
+  vim.env.UP_NO_UPDATE_CHECK = nil
+  banner.toast, update.fetch_latest, update.current = orig_toast, orig_fetch, orig_current
+  os.remove(vim.fn.stdpath('state') .. '/update.json')
+end)
+
 T.test('menu: the floating picker moves with j/k, picks with Enter or a number, cancels with Esc', function()
   local menu = require('up.menu')
   T.eq(vim.ui.select, menu.select, 'it is the app-wide vim.ui.select')

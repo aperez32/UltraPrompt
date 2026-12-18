@@ -38,6 +38,24 @@ local function has(bin) return vim.fn.executable(bin) == 1 end
 say(paint('1;36', 'ULTRAPROMPT doctor'))
 say(paint('2', root))
 
+-- ---- version ----------------------------------------------------------------------
+
+head('ULTRAPROMPT')
+local update = require('up.update')
+local cur = update.current()
+if not cur then
+  check('info', 'a source checkout: update it with git pull')
+else
+  local r = vim.system({ 'curl', '-s', '-o', '/dev/null', '--max-time', '5', '-w', '%{redirect_url}',
+    'https://github.com/' .. update.REPO .. '/releases/latest' }, { text = true }):wait(7000)
+  local latest = r and r.code == 0 and (r.stdout or ''):match('/tag/(v[%d%.]+)$') or nil
+  if latest and update.newer(latest, cur) then
+    check('warn', cur .. ': ' .. latest .. ' is out', 'ultraprompt update')
+  else
+    check('ok', cur .. (latest and ' (the latest)' or ' (couldn\'t check for a newer one)'))
+  end
+end
+
 -- ---- Neovim ------------------------------------------------------------------------
 
 head('Neovim')

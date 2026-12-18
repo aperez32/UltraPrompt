@@ -153,6 +153,8 @@ fi
 cat >"$CMD" <<EOF
 #!/bin/sh
 # Made by the ULTRAPROMPT installer; it rewrites this file when you update.
+# (ultraprompt update re-runs the installer for these same folders.)
+export ULTRAPROMPT_HOME="\${ULTRAPROMPT_HOME:-$HOME_DIR}" ULTRAPROMPT_BIN="\${ULTRAPROMPT_BIN:-$BIN_DIR}"
 UP_NVIM="\${UP_NVIM:-$NVIM}" exec "$HOME_DIR/app/bin/ultraprompt" "\$@"
 EOF
 chmod +x "$CMD"

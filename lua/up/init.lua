@@ -41,6 +41,8 @@ function M.setup(opts)
       -- a plain start: the title screen, then which agent (it offers last
       -- time's sessions too); otherwise just mention them
       if not app.intro() then vim.defer_fn(function() app.offer_continue() end, 2500) end
+      -- a newer release? once a day, after the title screen (not headless: tests)
+      if #vim.api.nvim_list_uis() > 0 then vim.defer_fn(function() require('up.update').check() end, 6000) end
     end)
   end })
 
