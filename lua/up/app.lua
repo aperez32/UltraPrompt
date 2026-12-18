@@ -190,13 +190,50 @@ end
 -- start, with last time's sessions and the demo as choices too. Not after a
 -- restart or with --resume/--continue (sessions are coming back), not in the
 -- demos, not without a screen (tests). -> true when it showed.
+-- Under the title: one of these, a different one each launch.
+M.TAGLINES = {
+  'PULL THE LEVER. SEE WHERE IT GETS YOU.',
+  'THE HOUSE ALWAYS SHIPS.',
+  "ONE MORE PROMPT. THEN YOU'LL STOP.",
+  'INSERT PROMPT TO CONTINUE.',
+  'PLACE YOUR BETS. THE TOKENS ARE ON YOU.',
+  "FEELING LUCKY? THE TESTS AREN'T.",
+  'NO REFUNDS. NO REVIEWS. NO REGRETS.',
+  'DOUBLE OR NOTHING ON THAT REFACTOR.',
+  'READ THE DIFF? IN THIS ECONOMY?',
+  'THE JACKPOT IS ONE PROMPT AWAY.',
+  'NOBODY HAS EVER LOST AT PROMPTING.',
+  'THE STREAK IS ALMOST YOURS. KEEP GOING.',
+  'SHIP NOW. UNDERSTAND LATER.',
+  'THE MACHINES ARE HUNGRY. FEED THEM.',
+  'WHAT COULD POSSIBLY GO WRONG?',
+  'YOUR AGENTS ARE WARMED UP. ARE YOU?',
+  'ALL IN ON A FRIDAY NIGHT DEPLOY.',
+  'THE CLOCK STOPPED. YOU DID NOT.',
+  'EVERY PROMPT A WINNING TICKET. ALMOST.',
+  'YOU CAN QUIT ANY TIME YOU WANT.',
+}
+
+-- A random tagline, never last launch's.
+function M.tagline()
+  local path = vim.fn.stdpath('state') .. '/tagline'
+  local f = io.open(path, 'r')
+  local prev = f and f:read('*l') or nil
+  if f then f:close() end
+  local pick
+  repeat pick = M.TAGLINES[math.random(#M.TAGLINES)] until pick ~= prev or #M.TAGLINES < 2
+  f = io.open(path, 'w')
+  if f then f:write(pick, '\n'); f:close() end
+  return pick
+end
+
 function M.intro()
   if M.restarting or #require('up.sessions').list > 0 or vim.env.UP_DEMO == '1'
     or vim.env.UP_NO_INTRO == '1' or #vim.api.nvim_list_uis() == 0 then return false end
   local anim, flash = require('up.anim'), require('up.flash')
   flash.pulse({ duration = 2000 })
   -- the title stays up (upper middle) until you choose; the menu opens under it
-  M.title = require('up.banner').show('ULTRAPROMPT', { sub = 'THE PERFECT TOOL FOR THROWAWAY WEEKEND PROJECTS',
+  M.title = require('up.banner').show('ULTRAPROMPT', { sub = M.tagline(),
     sound = 'streak', ms = 10 * 60000, now = true, style = 'assemble', anchor = 'upper' })
   anim.after(500, function() flash.strobe(nil, 4) end)
   anim.after(1200, M.pick_start)
