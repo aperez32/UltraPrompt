@@ -91,7 +91,7 @@ effects by tier, each rule with a cooldown, using the tactics in
 
 ## Demos
 
-Two demos, free (fake agents from `tools/fake_agent.py`: scripted
+Two demos, free (fake agents from `tools/fake_agent.lua`: scripted
 transcripts, no model), each about a minute. The fake agents report the same
 hooks, OpenTelemetry and status line a real Claude Code session does, through
 the real pipeline, so everything on screen is the real thing reacting.

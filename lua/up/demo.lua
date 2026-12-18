@@ -1,4 +1,4 @@
--- The demos: three fake agents (tools/fake_agent.py) do scripted work while
+-- The demos: three fake agents (tools/fake_agent.lua) do scripted work while
 -- everything we have reacts to their telemetry. No model, no tokens.
 --
 --   demo 1, the workday (:UpDemo, `bin/ultraprompt --demo`): sidebar cards,
@@ -42,7 +42,7 @@ function M.fake(opts)
   local root = require('up').root
   return sessions.new({
     name = opts.name or 'fake',
-    cmd = { 'python3', '-I', root .. '/tools/fake_agent.py' },
+    cmd = { vim.v.progpath, '-l', root .. '/tools/fake_agent.lua' }, -- the Neovim we run on: no Python needed
     env = vim.tbl_extend('force', {
       UP_FAKE_NAME = opts.name or 'fake', UP_FAKE_SCRIPT = opts.script or '', UP_FAKE_SPEED = tostring(opts.speed or 1),
       UP_FAKE_DEFAULT = opts.default or '',
