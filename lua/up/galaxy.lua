@@ -36,6 +36,21 @@ M.LINES = {
   'All code returns to stardust. Commit anyway.',
 }
 
+-- When you keep checking on an agent that is still working.
+M.WATCH_LINES = {
+  'A watched agent never finishes. Look at the stars instead.',
+  'Your agent is working. The universe is expanding. Neither needs you to supervise.',
+  'I waited ten billion years for a single star to form. You can wait a minute for a build.',
+  'Lift your eyes from the card, young prompter. The tokens flow without you.',
+}
+-- After a prompt in capital letters.
+M.SHOUT_LINES = {
+  'Shout into the void if you must. The void has heard worse.',
+  'Capital letters do not travel faster than light, young prompter.',
+  'Even a supernova is quieter than that prompt.',
+  'Rage is a red giant: brief, bright, and then you start over.',
+}
+
 local CHARS = '.,-~:;=!*#$@'
 local W, H, CAP = 84, 28, 3 -- resized to the screen in speak()
 local ASPECT = 2.1          -- a terminal cell is about twice as tall as wide

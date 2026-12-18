@@ -185,10 +185,12 @@ local function prompt_rules(e, raw)
   elseif words > 0 and words <= 3 then fire('lazy_prompt', function() juice.popup_session(e.sid, 'LAZY PROMPT', 'info') end) end
   if #letters >= 8 and #caps / #letters > 0.6 or text:lower():find('wtf') then
     fire('rage_prompt', function() juice.impact('#ff0033'); juice.popup_session(e.sid, 'CALM DOWN', 'bad') end)
-    -- now and then the psychic "quits the app" on you (at most every few hours)
-    if math.random() < M.BLACKOUT_CHANCE and stage_free() and ok('blackout', 4 * 3600000) then
+    -- now and then the Elder Spiral answers from the void (at most every few hours)
+    if math.random() < M.BLACKOUT_CHANCE and stage_free() and ok('spiral_shout', 4 * 3600000) then
       vim.defer_fn(function()
-        if stage_free() then fire('blackout', function() require('up.psychic').blackout() end) end
+        local galaxy = require('up.galaxy')
+        -- a level-up may have just launched the wingman: wait for the stage
+        when_free(function() fire('spiral_shout', function() galaxy.speak({ pick(galaxy.SHOUT_LINES) }) end) end)
       end, 1200)
     end
   elseif text:lower():find('please') or text:lower():find('thank') then
@@ -567,13 +569,10 @@ local function grand_tour(e)
 end
 
 local function watched_pot(e)
-  -- impatient: the psychic tells you to take your hands off the keyboard
-  if math.random() < M.HANDS_CHANCE and stage_free() and ok('psychic_hands', 30 * 60000) then
-    return fire('hands_off', function()
-      require('up.psychic').hands({ on_done = function(s)
-        if s.touched == false then fire('telekinesis', function() end) end
-      end })
-    end)
+  -- impatient: the Elder Spiral tells you to look at the stars instead
+  if math.random() < M.HANDS_CHANCE and stage_free() and ok('spiral_watch', 30 * 60000) then
+    local galaxy = require('up.galaxy')
+    return fire('spiral_watch', function() galaxy.speak({ pick(galaxy.WATCH_LINES) }) end)
   end
   if e.d.n >= 12 then
     fire('staring_contest', function() big('STARING CONTEST', name_of(e.sid) .. ' is winning', 'womp', 1600, 2, 'neon') end)

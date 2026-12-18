@@ -65,19 +65,21 @@ effects by tier, each rule with a cooldown, using the tactics in
   app since it started (switching sessions, mashing Esc, holding backspace,
   walking away, approving permissions without reading them, your shortest
   prompts quoted back at you, shouting, saying please, typing speed), filled in
-  with the app's own numbers when it hasn't watched you long. It tells you to
-  take your hands off the keyboard when you keep checking on a working agent,
-  then switches your sessions "with its mind" (touch a key and it knows);
-  after an all-caps prompt, now and then "quits" the app to a fake shell
-  prompt; and once in a while names the first word of your next prompt
-  (PROPHECY FULFILLED, or the spirits misheard you). It only knows what
+  with the app's own numbers when it hasn't watched you long. Once in a while
+  it names the first word of your next prompt (PROPHECY FULFILLED, or the
+  spirits misheard you). In the demos it also tells you to take your hands off
+  the keyboard and switches your sessions "with its mind", and "quits" the app
+  to a fake shell prompt (`:UpPsychic hands|blackout` anywhere). It only knows what
   ULTRAPROMPT saw: it never reads other projects, Claude transcripts or shell
   history, and what it watches stays in memory until you quit
 - **THE ELDER SPIRAL** (`galaxy.lua`): an original sage who is a spiral
   galaxy, with lines like "He who controls the prompts controls the
   universe." It speaks at all-time prompt milestones (100, 250, 500,
-  1,000…), now and then after a 10-minute marathon turn, and rarely at random
-  once you have sent a few prompts. A few thousand stars on two logarithmic
+  1,000…), now and then after a 10-minute marathon turn, rarely at random
+  once you have sent a few prompts, when you keep checking on a working agent
+  ("A watched agent never finishes. Look at the stars instead.") and, now and
+  then, after a prompt in capital letters ("Shout into the void if you must.
+  The void has heard worse."). A few thousand stars on two logarithmic
   arms around a golden core, with pink nebulae, tilted and turning; every
   cell is shaded by the starlight landing in it, donut-style. It spins in out
   of a point of light, its core pulses as it speaks (a voice from across the

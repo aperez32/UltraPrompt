@@ -93,8 +93,8 @@ M.LIST = {
   { id = 'bailout', name = 'Too Big to Fail', desc = 'Get bailed out by the house', rarity = 'common', slot = 'bailout' },
   -- the psychic
   { id = 'prophet', name = 'Self-Fulfilling Prophecy', desc = 'Send the prompt the psychic foretold', rarity = 'rare', rule = 'prophecy_fulfilled' },
-  { id = 'still', name = 'Hands Where I Can See Them', desc = 'Keep still while the psychic moves your sessions', rarity = 'rare', rule = 'telekinesis' },
-  { id = 'fooled', name = 'It Was All a Dream', desc = 'Watch ULTRAPROMPT quit without you', rarity = 'epic', rule = 'blackout', secret = true },
+  { id = 'still', name = 'Stargazer', desc = 'Keep checking on a working agent until the universe tells you to stop', rarity = 'rare', rule = 'spiral_watch' },
+  { id = 'fooled', name = 'Into the Void', desc = 'Shout at your agents, and hear the universe answer', rarity = 'epic', rule = 'spiral_shout', secret = true },
   -- the Elder Spiral
   { id = 'sage', name = 'Cosmic Wisdom', desc = 'The Elder Spiral spoke to you', rarity = 'rare', rule = 'sage' },
   -- levels

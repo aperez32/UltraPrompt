@@ -614,6 +614,28 @@ T.test('game: DAEMON blesses dangerous commands and gloats over failures, rarely
   head.close()
 end)
 
+T.test('game: the Elder Spiral answers impatience and shouting (not the psychic)', function()
+  local events, game, galaxy, psychic = require('up.events'), require('up.game'), require('up.galaxy'), require('up.psychic')
+  T.wait(5000, function() return game.stage_free() end, 'stage free to start')
+  local said, psy = {}, 0
+  local orig_speak, orig_hands, orig_black = galaxy.speak, psychic.hands, psychic.blackout
+  galaxy.speak = function(lines) said[#said + 1] = lines[1] end
+  psychic.hands = function() psy = psy + 1 end
+  psychic.blackout = function() psy = psy + 1 end
+  local hc, bc = game.HANDS_CHANCE, game.BLACKOUT_CHANCE
+  game.HANDS_CHANCE, game.BLACKOUT_CHANCE = 1, 1
+  events.emit({ src = 'up', sid = 'spiral-1', kind = 'up.watched_pot', d = { n = 3 } })
+  T.wait(1000, function() return #said == 1 end, 'the Spiral on a watched pot')
+  assert(vim.tbl_contains(galaxy.WATCH_LINES, said[1]), said[1])
+  local p = { hook_event_name = 'UserPromptSubmit', session_id = 'spiral-1', prompt = 'WHY IS THIS STILL BROKEN' }
+  events.emit({ src = 'hook', sid = 'spiral-1', kind = 'UserPromptSubmit', d = events.slim_hook(p), raw = p })
+  T.wait(7000, function() return #said == 2 end, 'the Spiral after shouting (after the wingman, if a level-up sent him)')
+  assert(vim.tbl_contains(galaxy.SHOUT_LINES, said[2]), said[2])
+  T.eq(psy, 0, 'the psychic stays out of both')
+  game.HANDS_CHANCE, game.BLACKOUT_CHANCE = hc, bc
+  galaxy.speak, psychic.hands, psychic.blackout = orig_speak, orig_hands, orig_black
+end)
+
 T.test('game: notable events fire their effects (EVENTS.md tiers)', function()
   local game, events, sessions = require('up.game'), require('up.events'), require('up.sessions')
   local before = vim.deepcopy(game.fired)
