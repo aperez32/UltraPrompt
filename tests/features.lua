@@ -1209,10 +1209,25 @@ T.test('windows: one project each, flip, the strip, save and restore, news and c
   for _, o in ipairs(opened) do wins[o.id] = o.win end
   T.eq(wins[a.id], 1, 'here: first window')
   T.eq(wins[b.id], 2, 'there: second window')
+  -- a window none of whose agents can be resumed (never prompted, or none
+  -- yet) is saved and comes back too; two on one folder stay two
+  resume.find = function(id) return id == a.id and '/transcript' or nil end
+  local w3 = windows.new(dir, 'blog again')
+  windows.switch(2)
+  T.eq(app.restart({ force = true, dry = true }), true, 'saved for a restart')
+  local saved = vim.json.decode(io.open(app.restart_file()):read('*a'))
+  T.eq(#saved.sessions, 0, 'no agent of this window set can be resumed here')
+  T.eq(#saved.windows, 3, 'all three windows saved')
+  while #windows.list > 1 do windows.switch(#windows.list); windows.close() end
+  app.restore()
+  T.wait(3000, function() return app.restored ~= nil end, 'restarted')
+  T.eq(table.concat(vim.tbl_map(function(w) return w.name end, windows.list), ','), saved.windows[1].name .. ',blog,blog again', 'windows back, in order')
+  T.eq(windows.list[3].cwd, w3.cwd, 'with their folders')
+  T.eq(windows.cur, 2, 'the one you were in, in front')
+  app.restarting = nil
   resume.open, resume.find = orig_open, orig_find
   -- tidy: back to one window
-  windows.switch(2)
-  windows.close()
+  while #windows.list > 1 do windows.switch(#windows.list); windows.close() end
   fresh()
 end)
 

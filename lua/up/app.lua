@@ -83,14 +83,46 @@ function M.snapshot()
   return out
 end
 
+-- Everything to bring back: the sessions, and the windows in their own right
+-- (one whose agents can't be resumed, or with none yet, comes back too).
+function M.saved_state()
+  local windows = require('up.windows')
+  return { at = os.time(), sessions = M.snapshot(), win = windows.cur,
+    windows = vim.tbl_map(function(w) return { name = w.name, cwd = w.cwd } end, windows.list) }
+end
+
 function M.restart(opts)
   opts = opts or {}
   if not opts.force and not confirmed('restart') then return false end
   local f = io.open(M.restart_file(), 'w')
-  if f then f:write(vim.json.encode({ at = os.time(), sessions = M.snapshot() })); f:close() end
+  if f then f:write(vim.json.encode(M.saved_state())); f:close() end
   if opts.dry then return true end
   exit(M.RESTART_CODE)
   return true
+end
+
+-- Open the saved windows that aren't open. -> { saved index = index here }
+-- saved: what saved_state() wrote (older files: only the sessions know theirs)
+local function open_windows(list, saved)
+  local windows = require('up.windows')
+  local want = saved and saved.windows or {}
+  if #want == 0 then
+    for _, x in ipairs(list) do
+      if x.win and x.window_cwd then want[x.win] = { name = x.window, cwd = x.window_cwd } end
+    end
+  end
+  -- saved window -> the one here: the first is the one we start in; the others
+  -- by folder (each used once, so two windows on one folder stay two) or new
+  local at, used = { [1] = 1 }, { [1] = true }
+  for k = 2, table.maxn(want) do
+    local w = want[k]
+    for i, here in ipairs(w and windows.list or {}) do
+      if not at[k] and not used[i] and here.cwd == w.cwd then at[k] = i end
+    end
+    if w and not at[k] and windows.new(w.cwd, w.name) then at[k] = windows.cur end
+    if at[k] then used[at[k]] = true end
+  end
+  return at
 end
 
 -- Resume a list of saved sessions ({ id, agent, cwd, name, current }), one
@@ -98,18 +130,21 @@ end
 -- shutting down, so each gets up to ~6s to let go of its session. Lists saved
 -- before there was more than one agent have no `agent`: Claude Code.
 -- what: 'restarted' | 'continued' (for the toast)
-function M.resume_all(list, what)
+-- saved: what saved_state() wrote, for the windows.
+function M.resume_all(list, what, saved)
   local resume, sessions = require('up.resume'), require('up.sessions')
   local n, cur, cur_win, already, empty = 0, nil, nil, 0, 0
   M.restored = nil
   M.restoring_workspace = true -- don't record a half-restored set
+  local at = open_windows(list, saved)
+  cur_win = saved and at[saved.win] or nil
   local function open(i, tries)
     local x = list[i]
     if not x then
       M.restoring_workspace = false
       M.save_workspace({ keep_if_empty = true })
       -- back to the window and session you were looking at
-      if cur_win then require('up.windows').switch(cur_win) end
+      require('up.windows').switch(cur_win or 1)
       if cur and sessions.index(cur) then sessions.switch(sessions.index(cur)) end
       local banner = require('up.banner')
       if n > 0 then banner.toast(string.format('%s · %d session%s back', what, n, n == 1 and '' or 's'), { kind = 'info' })
@@ -122,15 +157,10 @@ function M.resume_all(list, what)
     if sessions.on_conversation(x.id) then already = already + 1; return open(i + 1, 0) end -- already open here
     local agent = x.agent or require('up.agents').DEFAULT
     if not resume.find(x.id, agent) then empty = empty + 1; return open(i + 1, 0) end -- never got a prompt: nothing to resume
-    -- into its window: win 1 is the one we start in, the others by folder (opened if needed)
-    local windows = require('up.windows')
-    if x.win and x.win > 1 and x.window_cwd then
-      local target
-      for wi, w in ipairs(windows.list) do if wi > 1 and w.cwd == x.window_cwd then target = wi end end
-      if target then windows.switch(target) elseif not windows.new(x.window_cwd, x.window) then return open(i + 1, 0) end
-    elseif windows.cur ~= 1 and #windows.list > 0 then
-      windows.switch(1)
-    end
+    -- into its window (none: its folder is gone)
+    local target = at[x.win or 1]
+    if not target then return open(i + 1, 0) end
+    require('up.windows').switch(target)
     if resume.in_use(x.id, agent) and tries < 12 then
       return vim.defer_fn(function() open(i, tries + 1) end, 500)
     end
@@ -139,7 +169,7 @@ function M.resume_all(list, what)
       n = n + 1
       if x.current then
         local _, wi = require('up.windows').of_session(s.id)
-        if x.front or not cur then cur, cur_win = s, wi end
+        if x.front or not cur then cur = s; cur_win = cur_win or wi end
       end
     end
     open(i + 1, 0)
@@ -158,7 +188,7 @@ function M.restore()
   os.remove(path)
   if not ok or type(d) ~= 'table' or os.time() - (d.at or 0) > 120 then return 0 end
   M.restarting = true
-  return M.resume_all(d.sessions or {}, 'restarted')
+  return M.resume_all(d.sessions or {}, 'restarted', d)
 end
 
 -- ---- the workspace: the set of agent sessions you had up --------------------------------------
@@ -170,10 +200,10 @@ function M.workspace_file() return vim.fn.stdpath('state') .. '/workspace.json' 
 function M.save_workspace(opts)
   opts = opts or {}
   if M.restoring_workspace then return end -- don't record a half-restored set
-  local list = M.snapshot()
-  if #list == 0 and opts.keep_if_empty then return end
+  local state = M.saved_state()
+  if #state.sessions == 0 and opts.keep_if_empty then return end
   local f = io.open(M.workspace_file(), 'w')
-  if f then f:write(vim.json.encode({ at = os.time(), sessions = list })); f:close() end
+  if f then f:write(vim.json.encode(state)); f:close() end
 end
 
 function M.workspace()
@@ -195,7 +225,7 @@ function M.continue()
     return 0
   end
   require('up.sessions').open_sidebar()
-  return M.resume_all(list, 'continued')
+  return M.resume_all(list, 'continued', ws)
 end
 
 -- On a plain start: mention the set waiting from last time.
