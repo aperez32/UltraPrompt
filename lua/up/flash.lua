@@ -18,6 +18,8 @@ local function restore()
 end
 
 -- Cycle UI chrome colors. opts: { colors, ms (step), duration }
+-- Changing a global highlight makes Neovim work out every window's colors
+-- again and redraw the whole screen, so steps are no shorter than they need.
 function M.pulse(opts)
   opts = opts or {}
   local colors = opts.colors or M.HOT
@@ -26,7 +28,7 @@ function M.pulse(opts)
   for _, g in ipairs(M.GROUPS) do saved[g] = api.nvim_get_hl(0, { name = g, link = false }) end
   local deadline = vim.uv.now() + (opts.duration or 1200)
   local p = { saved = saved }
-  p.loop = anim.every(opts.ms or 70, function(frame)
+  p.loop = anim.every(opts.ms or 140, function(frame)
     if vim.uv.now() >= deadline then
       if pulse == p then restore() end
       return false
@@ -51,11 +53,11 @@ function M.tint(color, ms, blend)
   local hl = 'UpTint' .. color:gsub('#', '')
   api.nvim_set_hl(0, hl, { bg = color })
   local buf = api.nvim_create_buf(false, true)
-  local win = api.nvim_open_win(buf, false, {
+  local win = anim.float(buf, false, {
     relative = 'editor', row = 0, col = 0, width = vim.o.columns, height = math.max(1, vim.o.lines - 1),
-    style = 'minimal', zindex = 240, focusable = false, noautocmd = true,
+    zindex = 240, focusable = false, noautocmd = true,
   })
-  vim.wo[win].winhighlight = 'NormalFloat:' .. hl
+  anim.winhl(win, 'NormalFloat:' .. hl)
   vim.wo[win].winblend = blend or 70
   local t = { win = win, buf = buf }
   function t.close()

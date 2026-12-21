@@ -36,6 +36,14 @@ local function fresh()
   if require('up.demo').running() then require('up.demo').stop() end
 end
 
+-- A fresh day's totals for a demo or the tour: each run crosses the next
+-- spend and token milestone, and after a few suite runs in one day the test
+-- app's own totals are past the last one.
+local function fresh_day()
+  local d = require('up.stats').today()
+  d.cost, d.tok_in, d.tok_out, d.tok_cache_read, d.tok_cache_write = 0, 0, 0, 0, 0
+end
+
 T.run(function()
 
 T.test('sound: synthesize every effect as WAV', function()
@@ -50,15 +58,134 @@ T.test('sound: synthesize every effect as WAV', function()
   T.note('%d effects in %s', vim.tbl_count(sound.effects), vim.fn.fnamemodify(sound.path('blip'), ':h'))
 end)
 
-T.test('sound: afplay plays an effect without blocking the editor', function()
+-- Plays `name` at volume 0 and waits: exit code, ms.
+local function play_out(name)
   local code, ms
-  local t0 = uv.hrtime()
-  assert(sound.play('blip', { force = true, volume = 0, on_exit = function(c, m) code, ms = c, m end }), 'spawn failed')
-  local returned = (uv.hrtime() - t0) / 1e6
-  T.wait(3000, function() return code ~= nil end, 'afplay exit')
-  T.eq(code, 0, 'afplay exit code')
-  T.note('play() returned in %.1fms; afplay ran %.0fms for a 60ms blip', returned, ms)
-  assert(returned < 20, 'play() blocked')
+  assert(sound.play(name, { force = true, volume = 0, on_exit = function(c, m) code, ms = c, m end }), 'spawn failed')
+  T.wait(8000, function() return code ~= nil end, name .. ' finished')
+  return code, ms
+end
+-- Runs fn with another program as the player and a clean slate, then puts things back.
+local function with_player(bin, fn)
+  local real = sound.player_bin
+  local function reset()
+    local pid = sound.player_pid()
+    if pid then uv.kill(pid, 'sigterm'); T.wait(2000, function() return sound.player_pid() ~= pid end, 'player gone') end
+    sound.crashes = 0
+  end
+  reset()
+  if bin then sound.player_bin = function() return bin end end
+  local ok, err = pcall(fn)
+  sound.player_bin = real
+  reset()
+  assert(ok, err)
+end
+-- Machines without any audio output (CI) can't finish a sound either way.
+local audio
+local function no_audio()
+  if audio == nil then audio = vim.system({ 'afplay', '-v', '0', sound.path('blip') }):wait(5000).code == 0 end
+  if not audio then T.note('no audio output here: skipped') end
+  return not audio
+end
+
+T.test('sound: one player plays effects without blocking the editor, and stays for the next', function()
+  if no_audio() then return end
+  with_player(nil, function()
+    local t0 = uv.hrtime()
+    assert(sound.play('blip', { force = true, volume = 0 }), 'spawn failed')
+    local returned = (uv.hrtime() - t0) / 1e6
+    local pid = assert(sound.player_pid(), 'the player runs')
+    local code, ms = play_out('tick1')
+    T.eq(code, 0, 'exit code')
+    code, ms = play_out('tick2') -- the speakers are open by now
+    T.eq(code, 0, 'exit code')
+    T.eq(sound.player_pid(), pid, 'the same process')
+    T.note('play() returned in %.1fms; a 45ms tick took %.0fms', returned, ms)
+    assert(returned < 20, 'play() blocked')
+    assert(ms >= 40 and ms < 400, 'took ' .. ms)
+    T.eq(sound.crashes, 0, 'no crash')
+  end)
+end)
+
+T.test('sound: without the player, or when it dies, hangs or keeps crashing, afplay takes over', function()
+  if no_audio() then return end
+  with_player('/no/such/player', function()
+    T.eq(play_out('blip'), 0, 'no player: exit code')
+    T.eq(sound.player_pid(), nil, 'nothing started')
+  end)
+  with_player(nil, function()
+    play_out('tick1')
+    local pid, code = sound.player_pid(), nil
+    sound.play('coin', { force = true, volume = 0, on_exit = function(c) code = c end })
+    uv.kill(pid, 'sigkill')
+    T.wait(5000, function() return code ~= nil end, 'the sound it was playing')
+    T.eq(code, 0, 'played anyway')
+    T.eq(play_out('blip'), 0, 'the next one')
+    assert(sound.player_pid() and sound.player_pid() ~= pid, 'a new player')
+  end)
+  with_player(nil, function() -- every sound reports back exactly once (the limits count on it)
+    local names, ended = { 'coin', 'win', 'tick1', 'tick2', 'zap', 'combo' }, {}
+    play_out('blip')
+    for i, name in ipairs(names) do
+      ended[i] = 0
+      assert(sound.play(name, { force = true, volume = 0, on_exit = function() ended[i] = ended[i] + 1 end }), name)
+    end
+    T.eq(sound.play('blip', { force = true, volume = 0 }), nil, 'all voices taken')
+    uv.kill(sound.player_pid(), 'sigkill')
+    T.wait(8000, function() return not vim.tbl_contains(ended, 0) end, 'all ended')
+    T.sleep(200)
+    T.eq(table.concat(ended, ' '), '1 1 1 1 1 1', 'times each one ended')
+    T.eq(play_out('blip'), 0, 'voices free again')
+  end)
+  with_player('/usr/bin/false', function()
+    for _ = 1, sound.MAX_CRASHES + 2 do T.eq(play_out('tick1'), 0, 'crashing player: exit code') end
+    T.eq(sound.crashes, sound.MAX_CRASHES, 'gave up on it')
+  end)
+  with_player('/bin/cat', function() -- takes commands, never answers one
+    local stuck = sound.STUCK_MS
+    sound.STUCK_MS = 300
+    local ok, err = pcall(function()
+      play_out('tick1')
+      T.eq(sound.player_pid(), nil, 'the hung player was ended')
+    end)
+    sound.STUCK_MS = stuck
+    assert(ok, err)
+  end)
+end)
+
+T.test('sound: the player ends with the app, even after kill -9', function()
+  if not uv.fs_stat(sound.player_bin()) then return T.note('no player built here: skipped') end
+  local out = vim.fn.tempname()
+  local app = vim.system({ vim.v.progpath, '--clean', '--headless', '-c', string.format(
+    [[lua local i, o = vim.uv.new_pipe(), vim.uv.new_pipe(); local _, pid = vim.uv.spawn(%q, { stdio = { i, o } }, function() end); local f = io.open(%q, 'w'); f:write(pid); f:close()]],
+    sound.player_bin(), out) })
+  local pid
+  T.wait(5000, function()
+    local f = io.open(out, 'r')
+    if f then pid = tonumber(f:read('*a')); f:close() end
+    return pid
+  end, 'player started')
+  local function alive() return uv.kill(pid, 0) == 0 end
+  assert(alive(), 'runs while the app does')
+  app:kill('sigkill')
+  T.wait(2000, function() return not alive() end, 'player gone')
+  vim.fn.delete(out)
+end)
+
+T.test('sound: a burst of tool-call ticks leaves room for other sounds', function()
+  if no_audio() then return end
+  local n, out = 0, 0
+  local function play(name)
+    local h = sound.play(name, { force = true, volume = 0, on_exit = function() out = out + 1 end })
+    if h then n = n + 1 end
+    return h
+  end
+  for i = 1, 10 do play('tick' .. i) end
+  T.eq(n, sound.max_ticks, 'ticks at once')
+  assert(play('coin'), 'a coin still plays')
+  T.wait(5000, function() return out == n end, 'all done')
+  assert(play('tick1'), 'ticks come back')
+  T.wait(5000, function() return out == n end, 'the last one done')
 end)
 
 T.test('sound: say speaks with the hardcoded voice (rendered to a file)', function()
@@ -387,12 +514,40 @@ T.test('psychic: a levitating brain reads your mind, moves your sessions, fakes 
   fresh()
 end)
 
+T.test('characters: one whose line is cut off by another leaves, also when muted or still rendering', function()
+  local head, galaxy = require('up.head'), require('up.galaxy')
+  fresh()
+  assert(sound.muted, 'this suite runs muted')
+  head.speak(('a very long line '):rep(20))
+  T.sleep(300)
+  galaxy.speak({ 'Enough.' }) -- same rank: he takes the voice
+  T.wait(5000, function() return not head.is_open() end, 'DAEMON leaves')
+  T.wait(15000, function() return not galaxy.is_open() end, 'the Elder Spiral finishes')
+  -- cut off while its voice is still being rendered: told once
+  local orig_pre, orig_fx, orig_muted, ended = sound.prerender, sound.fx_available, sound.muted, 0
+  sound.prerender, sound.fx_available, sound.muted = function() end, function() return true end, false
+  sound.say('never rendered', { fx = 'cosmic', on_exit = function() ended = ended + 1 end })
+  sound.stop_speech()
+  sound.prerender, sound.fx_available, sound.muted = orig_pre, orig_fx, orig_muted
+  T.wait(1000, function() return ended == 1 end, 'told')
+  T.sleep(100)
+  T.eq(ended, 1, 'once')
+end)
+
 T.test('galaxy: THE ELDER SPIRAL spins in, a golden core in blue arms, speaks its wisdom, collapses; milestones call it', function()
   local galaxy, game, events, stats = require('up.galaxy'), require('up.game'), require('up.events'), require('up.stats')
   fresh()
   local lines = { 'He who controls the prompts controls the universe.', 'All code returns to stardust. Commit anyway.' }
   local done, s = false, nil
-  s = galaxy.speak(lines, { out = tmp .. '/gal', on_done = function() done = true end })
+  -- a release has no Python to render the effect with: it ships the lines as files
+  local sound = require('up.sound')
+  local renders = sound.fx_available()
+  if not renders then
+    for _, l in ipairs(galaxy.LINES) do
+      assert(sound.bundled(l, vim.tbl_extend('force', galaxy.FX, { voice = galaxy.VOICE, rate = galaxy.RATE })), 'not shipped: ' .. l)
+    end
+  end
+  s = galaxy.speak(lines, { out = renders and tmp .. '/gal' or nil, on_done = function() done = true end })
   local seen, frames, sizes = { core = 0, arm = 0, nebula = 0, spark = 0, field = 0 }, {}, {}
   local center_core = 0
   T.wait(40000, function()
@@ -419,7 +574,7 @@ T.test('galaxy: THE ELDER SPIRAL spins in, a golden core in blue arms, speaks it
   assert(sizes[1] < peak / 4, string.format('spun in from a point: first %d, peak %d', sizes[1], peak))
   T.eq(#s.said, 2, 'both lines')
   -- the cosmic voice: rendered through the effect, longer than the plain line (slowed, a reverb tail)
-  for k = 1, 2 do
+  for k = 1, renders and 2 or 0 do
     local f = assert(io.open(tmp .. '/gal' .. k .. '.wav', 'rb'), 'line ' .. k .. ' spoken')
     local data = f:read('*a')
     f:close()
@@ -430,8 +585,10 @@ T.test('galaxy: THE ELDER SPIRAL spins in, a golden core in blue arms, speaks it
   -- cached: a line already rendered comes back at once
   local t0, got = vim.uv.now(), nil
   require('up.sound').prerender(lines[1], vim.tbl_extend('force', galaxy.FX, { voice = galaxy.VOICE, rate = galaxy.RATE }), function(p) got = p end)
-  T.wait(1000, function() return got end, 'cached render')
-  assert(vim.uv.now() - t0 < 200, 'not cached')
+  if renders then
+    T.wait(1000, function() return got end, 'cached render')
+    assert(vim.uv.now() - t0 < 200, 'not cached')
+  end
   assert(not vim.api.nvim_win_is_valid(s.win), 'window left up')
   T.note('%d frames, %d distinct; lit cells from %d to %d', s.frames, vim.tbl_count(frames), sizes[1], peak)
 
@@ -502,6 +659,62 @@ T.test('slots: every outcome lands as arranged (near miss, LDW, anticipation, cr
   T.note('bank: %d credits, %d pulls, %d jackpots', b.credits, b.pulls, b.jackpots)
 end)
 
+
+T.test('floats: opening them again and again leaves nothing behind in Neovim', function()
+  -- a namespace Neovim makes for a window is never freed and slows every redraw (anim.lua)
+  local anim = require('up.anim')
+  local buf = api.nvim_create_buf(false, true)
+  -- over an agent's terminal, as in real use: floats inherit from the window in front
+  fresh()
+  require('up.sessions').new({ name = 'front', cmd = { 'sh', '-c', 'sleep 100' } })
+  T.eq(vim.bo[api.nvim_win_get_buf(0)].buftype, 'terminal', 'a terminal is in front')
+  local n = 0
+  local function next_ns() n = n + 1; return api.nvim_create_namespace('leak-test-' .. n) end
+  local function round()
+    local win = anim.float(buf, false, { relative = 'editor', row = 1, col = 1, width = 10, height = 2 })
+    anim.winhl(win, 'NormalFloat:UpBannerBg,FloatBorder:UpBanWhite')
+    T.eq(vim.wo[win].number, false, 'bare window')
+    T.eq(vim.wo[win].winhighlight, '', 'no per-window colors')
+    local ns = api.nvim_get_hl_ns({ winid = win })
+    T.eq(api.nvim_get_hl(ns, { name = 'NormalFloat' }).link, 'UpBannerBg', 'background')
+    T.eq(api.nvim_get_hl(ns, { name = 'FloatBorder' }).link, 'UpBanWhite', 'border')
+    anim.close_win(win)
+  end
+  round()
+  local before = next_ns()
+  for _ = 1, 50 do round() end
+  T.eq(next_ns() - before, 1, 'namespaces made by 50 more floats (plus this check)')
+  fresh()
+  -- and nobody goes around the helper
+  for _, path in ipairs(vim.fn.glob(require('up').root .. '/lua/up/**/*.lua', true, true)) do
+    local code = table.concat(vim.fn.readfile(path), '\n'):gsub('%-%-[^\n]*', '')
+    if not path:find('/anim.lua', 1, true) then
+      assert(not code:find("style = 'minimal'", 1, true) and not code:find('%.winhighlight%s*='), path .. ': open floats with anim.float / anim.winhl')
+    end
+  end
+end)
+
+T.test('paint: only rows whose colors changed are drawn again', function()
+  local paint, api = require('up.paint'), vim.api
+  local buf = api.nvim_create_buf(false, true)
+  api.nvim_buf_set_lines(buf, 0, -1, false, { 'one', 'two', 'three', 'four' })
+  local ranges, redraw = {}, api.nvim__redraw
+  api.nvim__redraw = function(o) ranges[#ranges + 1] = o.range[1] .. '-' .. o.range[2]; return redraw(o) end
+  local ok, err = pcall(function()
+    local function set(hl2, virt) ranges = {}; paint.set(buf, { { 0, 0, 3, 'Title' }, { 1, 0, 3, hl2 }, { 1, 1, 2, 'Title' } }, virt); return table.concat(ranges, ' ') end
+    T.eq(set('Comment'), '0-2', 'first time: every painted row')
+    T.eq(set('Comment'), '', 'the same again: nothing')
+    T.eq(set('Error'), '1-2', 'one color')
+    T.eq(set('Error', { { 3, 2, '*', 'Title' } }), '3-4', 'an overlay appears')
+    T.eq(set('Error', { { 3, 3, '*', 'Title' } }), '3-4', 'and moves')
+    T.eq(set('Error'), '3-4', 'and goes')
+    ranges = {}; paint.clear(buf)
+    T.eq(table.concat(ranges, ' '), '0-2', 'cleared')
+  end)
+  api.nvim__redraw = redraw
+  api.nvim_buf_delete(buf, { force = true })
+  assert(ok, err)
+end)
 
 T.test('juice: popups rise and fade, coins and confetti fall on a see-through layer, floats shake', function()
   local juice = require('up.juice')
@@ -1231,6 +1444,113 @@ T.test('windows: one project each, flip, the strip, save and restore, news and c
   fresh()
 end)
 
+T.test('windows: effects come along when you flip, mid-animation, and end as usual; menus stay', function()
+  local windows, sessions, banner, juice, news, galaxy = require('up.windows'), require('up.sessions'), require('up.banner'),
+    require('up.juice'), require('up.news'), require('up.galaxy')
+  fresh()
+  sessions.open_sidebar()
+  local function floats(tab)
+    local out = {}
+    for _, w in ipairs(api.nvim_tabpage_list_wins(tab)) do
+      if api.nvim_win_get_config(w).relative ~= '' then out[#out + 1] = w end
+    end
+    table.sort(out)
+    return out
+  end
+  local function on_screen(text)
+    vim.cmd('redraw')
+    for r = 1, vim.o.lines do
+      local l = {}
+      for c = 1, vim.o.columns do l[c] = vim.fn.screenstring(r, c) end
+      if table.concat(l):find(text, 1, true) then return true end
+    end
+    return false
+  end
+  local dir = vim.fn.tempname()
+  vim.fn.mkdir(dir, 'p')
+  local tab1 = api.nvim_get_current_tabpage()
+  -- one of each: a banner, a toast, the news, coins, a character, the dashboard
+  local ban = banner.show('FOLLOW ME', { now = true, style = 'slam', ms = 2600, anchor = 'top' })
+  local toast = banner.toast('toast comes along', { ms = 2600 })
+  news.push('news comes along')
+  juice.coins({ n = 20 })
+  local said
+  local gal = galaxy.speak({ 'One line.' }, { on_done = function() said = true end })
+  require('up.dashboard').open()
+  T.wait(1000, function() return juice.layer_win() and ban.frames > 2 and gal.frames > 2 end, 'all running')
+  local had = floats(tab1)
+  assert(#had >= 6, 'expected six floats or more, got ' .. #had)
+  local place = api.nvim_win_get_config(toast.win)
+  -- a window opened while they run, then back and forth
+  windows.new(dir, 'elsewhere')
+  local tab2 = api.nvim_get_current_tabpage()
+  T.eq(#floats(tab1), 0, 'nothing left behind')
+  for _, w in ipairs({ ban.win, toast.win, gal.win, juice.layer_win() }) do T.eq(api.nvim_win_get_tabpage(w), tab2, 'came along') end
+  local now = api.nvim_win_get_config(toast.win)
+  for _, k in ipairs({ 'row', 'col', 'width', 'zindex' }) do T.eq(now[k], place[k], 'same ' .. k) end
+  assert(on_screen('toast comes along'), 'really on the screen')
+  T.eq(api.nvim_win_get_config(0).relative, '', 'the keyboard is not in an effect')
+  local f1, f2 = ban.frames, gal.frames
+  T.wait(1000, function() return ban.frames > f1 + 2 and gal.frames > f2 + 2 end, 'still moving')
+  windows.prev()
+  T.eq(#floats(tab2), 0, 'and back')
+  T.eq(api.nvim_win_get_tabpage(gal.win), tab1, 'the character too')
+  -- closing the window they are in doesn't take them away
+  windows.next()
+  windows.close()
+  T.eq(#windows.list, 1, 'closed')
+  assert(api.nvim_win_is_valid(gal.win) and api.nvim_win_get_tabpage(gal.win) == tab1, 'the character survives its window')
+  require('up.dashboard').close()
+  T.wait(20000, function() return said end, 'it finishes its line')
+  news.stop()
+  -- (other tests may have left a queue of achievements: those come and go)
+  for _, w in ipairs(had) do
+    if not vim.wait(8000, function() return not api.nvim_win_is_valid(w) end, 50) then
+      local c = api.nvim_win_get_config(w)
+      error(string.format('still on screen: zindex %d, %dx%d, %s', c.zindex, c.width, c.height, vim.trim(drawn(api.nvim_win_get_buf(w))):sub(1, 120)))
+    end
+  end
+  -- a menu has the keyboard: it stays in its window
+  local menu = require('up.menu').select({ 'a', 'b' }, { prompt = 'Pick:' }, function() end)
+  windows.new(dir, 'elsewhere')
+  T.eq(api.nvim_win_get_tabpage(menu), tab1, 'the menu stayed')
+  windows.close()
+  api.nvim_win_close(menu, true)
+  fresh()
+end)
+
+T.test('psychic: flip windows while it moves your sessions: the other window is left alone, yours put back', function()
+  local windows, sessions, psychic = require('up.windows'), require('up.sessions'), require('up.psychic')
+  fresh()
+  sessions.open_sidebar()
+  local cat = { 'sh', '-c', 'exec cat' }
+  for i = 1, 3 do sessions.new({ name = 'a' .. i, cmd = cat }) end
+  sessions.switch(1)
+  local dir = vim.fn.tempname()
+  vim.fn.mkdir(dir, 'p')
+  windows.new(dir, 'elsewhere')
+  for i = 1, 3 do sessions.new({ name = 'b' .. i, cmd = cat }) end
+  sessions.switch(2)
+  windows.prev()
+  local done
+  psychic.telekinesis(function() done = true end)
+  T.wait(3000, function() return sessions.cur == 2 end, 'it moved one')
+  windows.next()
+  T.wait(6000, function() return done end, 'done')
+  T.eq(sessions.cur, 2, 'the other window was not touched')
+  windows.prev()
+  T.wait(1000, function() return sessions.cur == 1 end, 'back on your session')
+  T.sleep(100)
+  sessions.switch(3)
+  windows.next()
+  windows.prev()
+  T.sleep(100)
+  T.eq(sessions.cur, 3, 'only once')
+  windows.next()
+  windows.close()
+  fresh()
+end)
+
 T.test('menu: the floating picker moves with j/k, picks with Enter or a number, cancels with Esc', function()
   local menu = require('up.menu')
   T.eq(vim.ui.select, menu.select, 'it is the app-wide vim.ui.select')
@@ -1499,6 +1819,55 @@ T.test('privacy: OTel identity and prompt/response text never reach the log', fu
   T.eq(d.cost_usd, 0.01, 'cost kept')
   T.eq(d.prompt_length, 13, 'length kept')
   T.eq(d['session.id'], 's', 'session kept')
+end)
+
+T.test('privacy: no prompt, reply, command, output, error or path reaches the log on disk', function()
+  local events, stats = require('up.events'), require('up.stats')
+  local sid = 'private-1'
+  local function hook(kind, p)
+    p.hook_event_name = kind; p.session_id = sid; p.cwd = '/Users/SECRET/project'; p.transcript_path = '/SECRET.jsonl'
+    events.emit({ src = 'hook', sid = sid, kind = kind, d = events.slim_hook(p), raw = p })
+  end
+  local bash = { command = 'curl -H SECRET', description = 'SECRET' }
+  hook('UserPromptSubmit', { prompt = 'SECRET' })
+  hook('PreToolUse', { tool_name = 'Bash', tool_use_id = 'p1', tool_input = bash })
+  hook('PostToolUse', { tool_name = 'Bash', tool_use_id = 'p1', tool_input = bash, tool_response = { stdout = 'SECRET', stderr = 'SECRET' } })
+  hook('PreToolUse', { tool_name = 'Edit', tool_use_id = 'p2', tool_input = { file_path = '/x/SECRET.lua' } })
+  hook('PostToolUseFailure', { tool_name = 'Edit', tool_use_id = 'p2', tool_input = { file_path = '/x/SECRET.lua' }, error = 'SECRET' })
+  hook('PostToolBatch', { tool_calls = { { tool_name = 'Bash', tool_input = bash, tool_response = 'SECRET' } } })
+  hook('Notification', { message = 'SECRET', title = 'SECRET', notification_type = 'idle_prompt' })
+  hook('StopFailure', { error = 'SECRET', reason = 'SECRET with words' })
+  hook('Stop', { last_assistant_message = 'SECRET' })
+  hook('SomethingNew', { a_field_we_never_saw = 'SECRET', answers = { ['a SECRET question?'] = 'SECRET' } })
+  events.emit({ src = 'otel', sid = sid, kind = 'tool_result', d = events.slim_otel({ tool_parameters = '{"command":"SECRET"}', error = 'SECRET', duration_ms = 12 }) })
+  events.flush()
+  local n, text = 0, {}
+  for line in io.lines(string.format('%s/events-%s.jsonl', events.dir(), os.date('%Y-%m-%d'))) do
+    if line:find('"private-1"', 1, true) then n = n + 1; text[n] = line end
+  end
+  local log = table.concat(text, '\n')
+  assert(n >= 11, 'the events are logged: ' .. n)
+  T.eq(log:match('[^\n]*SECRET[^\n]*'), nil, 'a line with private text')
+  assert(log:find('"prompt_len":6', 1, true), 'prompt length kept')
+  assert(log:find('"tool_name":"Bash"', 1, true), 'tool name kept')
+  assert(log:find('"duration_ms":12', 1, true), 'numbers kept')
+  -- handlers still see what they need
+  T.eq(stats.sessions[sid].last.error, 'SECRET', 'the live card keeps the error')
+end)
+
+T.test('events: long text is clipped between characters, never through one', function()
+  local d = require('up.events').slim_hook({ message = ('x'):rep(299) .. 'é' .. ('y'):rep(20) })
+  T.eq(d.message, ('x'):rep(299) .. '…', 'the é that did not fit is left out whole')
+end)
+
+T.test('stats: an interrupt forgets the tool calls it cut off', function()
+  local stats, events = require('up.stats'), require('up.events')
+  local function hook(kind, p) events.emit({ src = 'hook', sid = 'cut-1', kind = kind, d = events.slim_hook(p), raw = p }) end
+  hook('UserPromptSubmit', { prompt = 'go' })
+  hook('PreToolUse', { tool_name = 'Bash', tool_use_id = 'c1', tool_input = { command = 'sleep 100' } })
+  hook('Interrupt', {})
+  T.eq(vim.tbl_count(stats.sessions['cut-1'].pending), 0, 'pending calls')
+  T.eq(stats.sessions['cut-1'].state, 'idle', 'state')
 end)
 
 T.test('stats: a scripted turn adds up (tools, diff, failure, tests, wait, done)', function()
@@ -1946,8 +2315,37 @@ T.test('demo: fake agents, alerts, banners, DAEMON, wingman, donut, dashboard, s
 end)
 
 
+T.test('tour: every feature once, each checked off as it happens; none fails', function()
+  fresh()
+  fresh_day()
+  local tour, windows = require('up.tour'), require('up.windows')
+  local res
+  local t0 = uv.now()
+  tour.run({ speed = 0.2, on_done = function(r) res = r end })
+  local ok, err = pcall(T.wait, 420000, function() return res ~= nil end, 'the tour to finish')
+  if not ok then tour.stop() end
+  local bad = {}
+  for i, s in ipairs(res or tour.results() or {}) do
+    if s.state ~= 'pass' then
+      bad[#bad + 1] = string.format('%d %s: %s %s', i, s.title, s.state, s.why or '')
+    end
+  end
+  T.note('ran %.0fs, %d steps', (uv.now() - t0) / 1000, #(res or tour.results() or {}))
+  for _, b in ipairs(bad) do T.note('%s', b) end
+  -- the list followed into the other window and stays up afterwards
+  tour.close_list()
+  require('up.dashboard').close()
+  while #windows.list > 1 do windows.switch(#windows.list); windows.close() end
+  require('up.sessions').close_all()
+  assert(ok, err)
+  for _, b in ipairs(bad) do
+    assert(b:find(': skip muted', 1, true), 'not every step passed:\n' .. table.concat(bad, '\n'))
+  end
+end)
+
 T.test('demo 2 (chaos mode): every remaining effect fires', function()
   fresh()
+  fresh_day()
   local demo, game, stats = require('up.demo'), require('up.game'), require('up.stats')
   local slots = require('up.slots')
   local before = vim.deepcopy(game.fired)

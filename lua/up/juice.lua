@@ -4,12 +4,12 @@
 -- particles are bright, the sessions underneath stay readable), a shake for
 -- whatever floats are up, and a quick impact flash.
 
+local util = require('up.util')
 local anim = require('up.anim')
 local api = vim.api
 local M = {}
 
-local function define_hl()
-  local set = function(n, o) api.nvim_set_hl(0, n, o) end
+util.highlights(function(set)
   set('UpJuiceLayer', { bg = '#000000' })
   set('UpPopGood', { fg = '#3dff8f', bold = true })
   set('UpPopBad', { fg = '#ff3b5c', bold = true })
@@ -20,9 +20,7 @@ local function define_hl()
   set('UpCoin2', { fg = '#ffb000', bold = true })
   set('UpCoin3', { fg = '#fff27a', bold = true })
   for i, c in ipairs(require('up.banner').RAINBOW) do set('UpConf' .. i, { fg = c, bold = true }) end
-end
-define_hl()
-api.nvim_create_autocmd('ColorScheme', { callback = define_hl })
+end)
 
 -- ---- floating numbers ---------------------------------------------------------------
 
@@ -36,24 +34,25 @@ function M.popup(text, opts)
   local col = math.max(0, math.min(vim.o.columns - w, opts.col or math.floor((vim.o.columns - w) / 2)))
   local buf = api.nvim_create_buf(false, true)
   api.nvim_buf_set_lines(buf, 0, -1, false, { text })
-  local win = api.nvim_open_win(buf, false, {
+  local win = anim.float(buf, false, {
     relative = 'editor', row = row0, col = col, width = w, height = 1,
-    style = 'minimal', zindex = 235, focusable = false, noautocmd = true,
+    zindex = 235, focusable = false, noautocmd = true,
   })
   vim.wo[win].winblend = 100
-  vim.wo[win].winhighlight = 'NormalFloat:' .. hl
+  anim.winhl(win, 'NormalFloat:' .. hl)
   local ms, rise = opts.ms or 900, opts.rise or 3
-  local t0 = vim.uv.now()
-  anim.every(60, function()
-    if not api.nvim_win_is_valid(win) then return false end
-    local p = (vim.uv.now() - t0) / ms
-    if p >= 1 then
-      anim.close_win(win)
-      pcall(api.nvim_buf_delete, buf, { force = true })
-      return false
-    end
-    anim.place(win, { relative = 'editor', row = math.max(0, row0 - math.floor(rise * p + 0.5)), col = col })
-    if p > 0.7 then anim.winhl(win, 'NormalFloat:UpPopFade') end
+  -- one timer per change (a row up, the fade, the end): busy agents have
+  -- dozens of these up at once
+  local function at(p, fn)
+    anim.after(math.ceil(p * ms), function() if api.nvim_win_is_valid(win) then fn() end end)
+  end
+  for k = 1, rise do
+    at((k - 0.5) / rise, function() anim.place(win, { relative = 'editor', row = math.max(0, row0 - k), col = col }) end)
+  end
+  at(0.7, function() anim.winhl(win, 'NormalFloat:UpPopFade') end)
+  anim.after(ms, function()
+    anim.close_win(win)
+    if api.nvim_buf_is_valid(buf) then pcall(api.nvim_buf_delete, buf, { force = true }) end
   end)
   return win
 end
@@ -80,15 +79,15 @@ local loop
 local function ensure_layer()
   if layer and api.nvim_win_is_valid(layer.win) then return layer end
   local buf = api.nvim_create_buf(false, true)
-  local win = api.nvim_open_win(buf, false, {
+  local win = anim.float(buf, false, {
     relative = 'editor', row = 0, col = 0, width = vim.o.columns, height = math.max(1, vim.o.lines - 2),
     -- the bottom of the float stack: a see-through float shows the text of the
     -- windows below it but hides any float below it, so particles fall over
     -- the sessions and sidebar, behind banners, characters and the machine
-    style = 'minimal', zindex = 1, focusable = false, noautocmd = true,
+    zindex = 1, focusable = false, noautocmd = true,
   })
   vim.wo[win].winblend = 100
-  vim.wo[win].winhighlight = 'NormalFloat:UpJuiceLayer'
+  anim.winhl(win, 'NormalFloat:UpJuiceLayer')
   layer = { buf = buf, win = win, ns = api.nvim_create_namespace('up.juice') }
   return layer
 end

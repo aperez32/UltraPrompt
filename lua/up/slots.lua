@@ -7,6 +7,7 @@
 --
 -- The outcome is decided first, then the reels are arranged to show it.
 
+local util = require('up.util')
 local anim = require('up.anim')
 local sound = require('up.sound')
 local banner = require('up.banner')
@@ -30,8 +31,7 @@ local SYM_HL = { ['7'] = 'UpSlot7', BAR = 'UpSlotBar', ['★'] = 'UpSlotStar', [
 
 local ns = api.nvim_create_namespace('up.slots')
 local LIGHTS = { '#ffd000', '#ff3b5c', '#00e5ff' }
-local function define_hl()
-  local set = function(n, o) api.nvim_set_hl(0, n, o) end
+util.highlights(function(set)
   set('UpSlotBg', { fg = '#c9b98a', bg = '#140805' })
   set('UpSlotFrame', { fg = '#b8860b', bg = '#140805', bold = true })
   set('UpSlotWin', { fg = '#ffffff', bg = '#2a0d10', bold = true })
@@ -50,29 +50,21 @@ local function define_hl()
   set('UpSlotCash', { fg = '#3dff8f', bg = '#2a0d10', bold = true })
   set('UpSlotCheck', { fg = '#7dffb0', bg = '#2a0d10', bold = true })
   set('UpSlotDia', { fg = '#ff5cf0', bg = '#2a0d10', bold = true })
-end
-define_hl()
-api.nvim_create_autocmd('ColorScheme', { callback = define_hl })
+end)
 
 -- ---- bank (fake credits, saved next to the telemetry) ------------------------------
 
 local function bank_path() return require('up.events').dir() .. '/slots.json' end
 function M.bank()
   if not M._bank then
-    M._bank = { credits = 100, pulls = 0, jackpots = 0, won = 0, bet = 0, biggest = 0, bailouts = 0 }
-    local f = io.open(bank_path(), 'r')
-    if f then
-      local ok, data = pcall(vim.json.decode, f:read('*a'))
-      f:close()
-      if ok and type(data) == 'table' then M._bank = vim.tbl_extend('force', M._bank, data) end
-    end
+    M._bank = vim.tbl_extend('force', { credits = 100, pulls = 0, jackpots = 0, won = 0, bet = 0, biggest = 0, bailouts = 0 },
+      util.read_json(bank_path()) or {})
   end
   return M._bank
 end
 local function save()
   if require('up.stats').persist == false then return end
-  local f = io.open(bank_path(), 'w')
-  if f then f:write(vim.json.encode(M.bank())); f:close() end
+  util.write_json(bank_path(), M.bank())
 end
 
 -- ---- outcome -> reel targets ----------------------------------------------------------
@@ -84,7 +76,7 @@ local function where(sym, pred)
   for i, s in ipairs(M.STRIP) do if s == sym and (not pred or pred(i)) then out[#out + 1] = i end end
   return out
 end
-local function pick(t) return t[math.random(#t)] end
+local pick = util.pick
 local function any_but(...)
   local no = {}
   for _, s in ipairs({ ... }) do no[s] = true end
@@ -281,11 +273,11 @@ function M.pull(opts)
   local buf = api.nvim_create_buf(false, true)
   local row, col = opts.row, opts.col
   if not row or not col then row, col = M.spot() end
-  local win = api.nvim_open_win(buf, false, {
+  local win = anim.float(buf, false, {
     relative = 'editor', row = row, col = col, width = W, height = 9,
-    style = 'minimal', border = 'none', zindex = 205, focusable = false, noautocmd = true,
+    border = 'none', zindex = 205, focusable = false, noautocmd = true,
   })
-  vim.wo[win].winhighlight = 'NormalFloat:UpSlotBg'
+  anim.winhl(win, 'NormalFloat:UpSlotBg')
   st.buf, st.win = buf, win
 
   -- schedule (ms from start, scaled)

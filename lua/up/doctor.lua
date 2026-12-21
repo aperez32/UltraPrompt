@@ -79,6 +79,7 @@ local pieces = {
   { deps .. '/claudecode.nvim', 'claudecode.nvim', "Claude Code's IDE side: diffs, selection, @-mentions" },
   { deps .. '/donut/donut', 'donut', 'the spinning donut' },
   { deps .. '/3d-ascii-viewer/3d-ascii-viewer', '3d-ascii-viewer', 'DAEMON, the wingman, the psychic' },
+  { deps .. '/sfx/sfx', 'sound player', 'single sound player: each sound starts its own afplay (more CPU)' },
   { deps .. '/models/face.json', "DAEMON's face", 'DAEMON' },
   { deps .. '/models/spacekit/Models/OBJ format/craft_speederA.obj', "the wingman's ship", 'the wingman' },
   { deps .. '/models/brain.obj', "the psychic's brain", 'THE GREAT GREPPO' },

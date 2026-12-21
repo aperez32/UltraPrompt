@@ -4,6 +4,7 @@
 -- Reactions run after the event has gone through stats (vim.schedule), so
 -- the numbers they read are already updated.
 
+local util = require('up.util')
 local events = require('up.events')
 local stats = require('up.stats')
 local combo = require('up.combo')
@@ -25,8 +26,10 @@ local function ok(key, gap)
   return true
 end
 
--- forget cooldowns (tests: an earlier test may have used one up)
+-- forget cooldowns (tests: an earlier test may have used one up); none
+-- named: all of them (the feature tour shows every rule once)
 function M.reset_cooldown(...)
+  if select('#', ...) == 0 then last = {} end
   for _, key in ipairs({ ... }) do last[key] = nil end
 end
 
@@ -43,7 +46,7 @@ local function fire(name, fn)
   require('up.achievements').rule(name)
 end
 
-local function pick(t) return t[math.random(#t)] end
+local pick = util.pick
 local function name_of(sid)
   local s = require('up.sessions').by_id[sid]
   return s and s.name or 'agent'
@@ -180,7 +183,7 @@ local function prompt_rules(e, raw)
   last_prompt_at = now
   local total = stats.store.alltime.prompts or 0
   if vim.tbl_contains(M.SAGE_MILESTONES, total) then
-    sage({ string.format('%s prompts. Each one a photon cast into the dark. A few of them even landed.', require('up.sidebar').commas(total)),
+    sage({ string.format('%s prompts. Each one a photon cast into the dark. A few of them even landed.', util.commas(total)),
       'He who controls the prompts controls the universe.' })
   elseif stats.today().prompts >= 10 and math.random() < M.SAGE_CHANCE and ok('sage', M.SAGE_GAP) then
     sage(nil, 4000)
@@ -228,14 +231,14 @@ local function combo_end(e)
   local d = e.d
   if d.record then
     fire('high_score', function()
-      big('NEW HIGH SCORE', string.format('%s PTS · COMBO ×%d', require('up.sidebar').commas(d.score), d.n), 'jackpot', 2600, 4, 'assemble')
+      big('NEW HIGH SCORE', string.format('%s PTS · COMBO ×%d', util.commas(d.score), d.n), 'jackpot', 2600, 4, 'assemble')
       juice.coins({ n = 70 })
       juice.burst({ n = 40 })
       flash.pulse({ duration = 2000 })
     end)
   else
     fire('combo_end', function()
-      banner.toast(string.format('combo ×%d over · %s pts (best %s)', d.n, require('up.sidebar').commas(d.score), require('up.sidebar').commas(d.best_score)), { kind = 'info' })
+      banner.toast(string.format('combo ×%d over · %s pts (best %s)', d.n, util.commas(d.score), util.commas(d.best_score)), { kind = 'info' })
       sound.play('womp')
     end)
   end
@@ -347,7 +350,7 @@ local function tool_rules(e)
 end
 
 local function hit_rules(e)
-  if e.d.pts >= 50 then meter_popup('+' .. require('up.sidebar').commas(e.d.pts), e.d.ok and 'gold' or 'bad') end
+  if e.d.pts >= 50 then meter_popup('+' .. util.commas(e.d.pts), e.d.ok and 'gold' or 'bad') end
 end
 
 -- ---- F. turns ------------------------------------------------------------------------------
@@ -760,7 +763,7 @@ end
 
 local function cross_news(kind)
   return function(e)
-    if require('up.demo').running() then return end
+    if require('up.demo').scripted() then return end
     if kind == 'waiting' and (e.d or {}).state ~= 'waiting' then return end
     local w = other_window(e.sid)
     if w and ok('news_' .. kind .. tostring(e.sid), 8000) then
@@ -771,7 +774,7 @@ end
 
 local function crossover(e)
   local windows = require('up.windows')
-  if #windows.list < 2 or require('up.demo').running() then return end
+  if #windows.list < 2 or require('up.demo').scripted() then return end
   local w = windows.of_session(e.sid)
   if not w then return end
   local now = uv.now()
@@ -790,7 +793,7 @@ end
 local function empire(e)
   if (e.d or {}).state ~= 'busy' then return end
   local windows = require('up.windows')
-  if #windows.list < 2 or require('up.demo').running() then return end
+  if #windows.list < 2 or require('up.demo').scripted() then return end
   local working = 0
   for _, w in ipairs(windows.list) do
     local c = windows.counts(w)
@@ -821,7 +824,7 @@ function M.setup()
     local xp = require('up.xp')
     local st = xp.state()
     banner.toast(string.format('LV %d %s · %s XP to LV %d', st.level, xp.title(st.level),
-      require('up.sidebar').commas(xp.need(st.level) - st.xp), st.level + 1), { kind = 'info', ms = 5000 })
+      util.commas(xp.need(st.level) - st.xp), st.level + 1), { kind = 'info', ms = 5000 })
   end, 1500)
   on('UserPromptSubmit', function(e, raw) prophecy_rules(e, raw); prompt_rules(e, raw); sessions_rules() end)
   on('up.combo', combo_step)

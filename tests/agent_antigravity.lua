@@ -184,8 +184,9 @@ T.test('antigravity: waiting on you, interrupts, errors, subagents', function()
   local rec
   T.wait(5000, function() rec = stats.sessions[sid]; return rec and rec.state == 'waiting' end, 'waiting')
   T.eq(rec.waiting_for, 'Bash', 'waiting on the command')
+  status('status_working', sid)
+  T.wait(5000, function() return rec.state == 'busy' end, 'approved: busy again while the command runs')
   hook('post_run_command', sid)
-  T.wait(5000, function() return rec.state == 'busy' end, 'approved: busy again')
   -- a subagent's model calls and stop don't start or end our turn
   hook('sub_pre_invocation', sid)
   hook('sub_stop', sid)
@@ -206,6 +207,35 @@ T.test('antigravity: waiting on you, interrupts, errors, subagents', function()
   status('status_idle', sid)
   T.sleep(200)
   T.eq(rec.state, 'error', 'status idle ignored')
+end)
+
+T.test('antigravity: stopped with Esc or Ctrl-C (no Stop hook, the status line just goes idle)', function()
+  stats.setup()
+  local sid = 'agy-stopped'
+  hook('pre_invocation', sid)
+  hook('pre_run_command', sid)
+  status('status_confirm', sid)
+  local rec
+  T.wait(5000, function() rec = stats.sessions[sid]; return rec and rec.state == 'waiting' end, 'asking')
+  status('status_idle', sid) -- denied
+  T.wait(4000, function() return rec.state == 'idle' end, 'idle again')
+  T.eq(rec.b.interrupts, 1, 'one interrupt')
+  T.eq(vim.tbl_count(rec.pending), 0, 'nothing pending')
+  -- stopped, and the next prompt comes at once
+  hook('pre_invocation', sid)
+  status('status_working', sid)
+  status('status_idle', sid)
+  hook('pre_invocation', sid)
+  status('status_working', sid)
+  T.wait(5000, function() return rec.b.prompts == 3 end, 'the next prompt counts')
+  T.eq(rec.b.interrupts, 2, 'the stopped turn was closed')
+  T.sleep(A.IDLE_GRACE + 300)
+  T.eq(rec.state, 'busy', 'and the new one is left alone')
+  -- a normal end: Stop, then idle
+  hook('stop', sid)
+  status('status_idle', sid)
+  T.sleep(A.IDLE_GRACE + 300)
+  T.eq(rec.state, 'done', 'done'); T.eq(rec.b.interrupts, 2, 'not an interrupt')
 end)
 
 T.test('antigravity: store lists, finds and reads conversations', function()

@@ -14,6 +14,7 @@
 --            flickering like live current, pulses racing outward (wilder
 --            while it speaks)
 
+local util = require('up.util')
 local sound = require('up.sound')
 local model3d = require('up.model3d')
 local api = vim.api
@@ -33,18 +34,16 @@ local PAL = {
   text = '#9fe8e2',
 }
 
-local function define_hl()
+util.highlights(function(set)
   local bg = PAL.bg
-  for i, c in ipairs(PAL.face) do api.nvim_set_hl(0, 'UpFace' .. i, { fg = c, bg = bg }) end
-  api.nvim_set_hl(0, 'UpHeadBg', { fg = PAL.face[6], bg = bg })
-  for i, c in ipairs(PAL.glow) do api.nvim_set_hl(0, 'UpGlow' .. i, { fg = c, bg = bg, bold = i >= 4 }) end
-  for i, c in ipairs(PAL.current) do api.nvim_set_hl(0, 'UpCurrent' .. i, { fg = c, bg = bg, bold = i >= 4 }) end
-  api.nvim_set_hl(0, 'UpHeadText', { fg = PAL.text, bg = bg, italic = true })
-  api.nvim_set_hl(0, 'UpHeadBorder', { fg = PAL.border, bg = bg })
-  api.nvim_set_hl(0, 'UpHeadTitle', { fg = PAL.glow[3], bg = bg, bold = true })
-end
-define_hl()
-api.nvim_create_autocmd('ColorScheme', { callback = define_hl })
+  for i, c in ipairs(PAL.face) do set('UpFace' .. i, { fg = c, bg = bg }) end
+  set('UpHeadBg', { fg = PAL.face[6], bg = bg })
+  for i, c in ipairs(PAL.glow) do set('UpGlow' .. i, { fg = c, bg = bg, bold = i >= 4 }) end
+  for i, c in ipairs(PAL.current) do set('UpCurrent' .. i, { fg = c, bg = bg, bold = i >= 4 }) end
+  set('UpHeadText', { fg = PAL.text, bg = bg, italic = true })
+  set('UpHeadBorder', { fg = PAL.border, bg = bg })
+  set('UpHeadTitle', { fg = PAL.glow[3], bg = bg, bold = true })
+end)
 
 local LUM = {}
 for i = 1, #model3d.CHARS do LUM[model3d.CHARS:sub(i, i)] = i end
@@ -273,15 +272,7 @@ local function compose(s, lines, pose, now)
   return out, marks
 end
 
-local function wrap(text, w)
-  local lines, cur = {}, ''
-  for word in text:gmatch('%S+') do
-    if #cur + #word + 1 > w then lines[#lines + 1] = cur; cur = word
-    else cur = cur == '' and word or (cur .. ' ' .. word) end
-  end
-  if cur ~= '' then lines[#lines + 1] = cur end
-  return lines
-end
+local wrap = util.wrap
 
 -- opts: { out (render speech to a file instead of playing it), on_done }
 function M.speak(text, opts)

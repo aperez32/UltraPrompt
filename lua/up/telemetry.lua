@@ -51,16 +51,19 @@ end
 -- the pairs seen on hooks translate that. The card remembers the conversation
 -- it is on now (s.native), for bringing it back later.
 M.alias = {} -- Claude's id -> the card's id
+-- The card `ours` is on conversation `native` from now on.
+function M.on_conversation(ours, native)
+  local s = require('up.sessions').by_id[ours]
+  if not s or s.native == native then return end
+  s.native = native
+  events.emit({ src = 'up', kind = 'up.session_list', d = { moved = s.name } }) -- saves the workspace
+end
 local function card_id(native, req, ending)
   local ours = req and req.headers and req.headers['x-up-session']
   if not ours or ours == '' then return native and M.alias[native] or native end
   if native then
     M.alias[native] = ours
-    local s = require('up.sessions').by_id[ours]
-    if s and not ending and s.native ~= native then -- a SessionEnd names the one it leaves
-      s.native = native
-      events.emit({ src = 'up', kind = 'up.session_list', d = { moved = s.name } }) -- saves the workspace
-    end
+    if not ending then M.on_conversation(ours, native) end -- a SessionEnd names the one it leaves
   end
   return ours
 end

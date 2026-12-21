@@ -4,6 +4,7 @@
 #   ultraprompt                    the app
 #   ultraprompt --demo             demo 1, the workday: fake agents, no tokens, its own history
 #   ultraprompt --demo2            demo 2, chaos mode
+#   ultraprompt --tour             the feature tour: every feature once, checked off as it happens
 #   ultraprompt --resume [id|last] continue an agent session in here
 #   ultraprompt --continue         reopen the sessions you had up last time
 #   ultraprompt doctor             check this machine: Neovim, built pieces, agents, terminal, Alt key
@@ -55,11 +56,17 @@ run() {
 }
 
 # `ultraprompt update`: an installed release re-runs the installer for its
-# own install folder (.../versions/<v> -> ...); a source checkout says so.
+# own install folder (.../versions/<v> -> ...), a Homebrew one asks Homebrew,
+# and a source checkout says so.
 if [ "${1:-}" = update ]; then
   if [ ! -f "$ROOT/VERSION" ]; then
     echo "ultraprompt: this is a source checkout ($ROOT): update it with git pull" >&2
     exit 1
+  fi
+  # installed with Homebrew (its command sets this): Homebrew updates it
+  if [ -n "${ULTRAPROMPT_BREW:-}" ]; then
+    echo "ultraprompt: installed with Homebrew: brew upgrade $ULTRAPROMPT_BREW"
+    exec brew upgrade "$ULTRAPROMPT_BREW"
   fi
   # the folders it was installed with (set by the installer's command), else
   # the install folder this release sits in (.../versions/<v> -> ...)
@@ -116,6 +123,11 @@ case "${1:-}" in
     shift
     export UP_DEMO=1 UP_NO_IDE=1 NVIM_APPNAME=ultraprompt-demo
     run -c "lua require('up.demo').run({ which = $N })" "$@"
+    ;;
+  --tour)
+    shift
+    export UP_DEMO=1 UP_NO_IDE=1 NVIM_APPNAME=ultraprompt-demo
+    run -c "lua require('up.tour').run()" "$@"
     ;;
 esac
 migrate

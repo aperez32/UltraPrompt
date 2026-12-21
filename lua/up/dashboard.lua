@@ -1,6 +1,7 @@
 -- Telemetry dashboard: a float on the right with now / today / all-time
 -- numbers, a per-tool table and sparklines. Toggle with :UpStats or <A-s>.
 
+local util = require('up.util')
 local stats = require('up.stats')
 local anim = require('up.anim')
 local api = vim.api
@@ -17,12 +18,7 @@ api.nvim_set_hl(0, 'UpDashNum', { fg = '#ffffff', bold = true })
 api.nvim_set_hl(0, 'UpDashSpark', { fg = '#3dff8f' })
 api.nvim_set_hl(0, 'UpDashBorder', { fg = '#127a80', bg = '#05080d' })
 
-local function n(x)
-  x = x or 0
-  if x >= 1e6 then return string.format('%.1fM', x / 1e6) end
-  if x >= 1e4 then return string.format('%.1fk', x / 1e3) end
-  return tostring(math.floor(x + 0.5))
-end
+local n = util.short
 local function secs(ms)
   local s = (ms or 0) / 1000
   if s < 60 then return string.format('%.1fs', s) end
@@ -135,11 +131,11 @@ function M.open()
   if state then return end
   local buf = api.nvim_create_buf(false, true)
   local h = math.max(10, vim.o.lines - 4)
-  local win = api.nvim_open_win(buf, false, {
+  local win = anim.float(buf, false, {
     relative = 'editor', row = 1, col = vim.o.columns - W - 2, width = W, height = h,
-    style = 'minimal', border = 'rounded', zindex = 150, focusable = false, noautocmd = true,
+    border = 'rounded', zindex = 150, focusable = false, noautocmd = true,
   })
-  vim.wo[win].winhighlight = 'NormalFloat:UpDashBg,FloatBorder:UpDashBorder'
+  anim.winhl(win, 'NormalFloat:UpDashBg,FloatBorder:UpDashBorder')
   state = { buf = buf, win = win }
   -- numbers refresh every second; the hottest one flashes 8 times a second
   local lines, spots = {}, {}

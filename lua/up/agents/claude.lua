@@ -17,6 +17,7 @@
 -- the same process to another one. So hooks and the status line also send the
 -- card's id (x-up-session, from $UP_SESSION); up.telemetry files by that.
 
+local util = require('up.util')
 local uv = vim.uv
 local M = { name = 'claude', label = 'Claude Code', bin = 'claude' }
 
@@ -137,10 +138,7 @@ M.store = store
 
 function store.root() return (vim.env.CLAUDE_CONFIG_DIR or (vim.env.HOME .. '/.claude')) .. '/projects' end
 
-local function decode(line)
-  local ok, d = pcall(vim.json.decode, line, { luanil = { object = true, array = true } })
-  return ok and type(d) == 'table' and d or nil
-end
+local decode = util.decode
 
 local function text_of(content)
   if type(content) == 'string' then return content end

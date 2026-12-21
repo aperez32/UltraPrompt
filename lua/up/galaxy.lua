@@ -10,6 +10,7 @@
 -- spins in out of a point of light, its core pulses while it speaks, and it
 -- collapses back to a point when it is done.
 
+local util = require('up.util')
 local sound = require('up.sound')
 local anim = require('up.anim')
 local api = vim.api
@@ -74,20 +75,18 @@ local PAL = {
 }
 local CLASSES = { 'core', 'arm', 'nebula' }
 
-local function define_hl()
+util.highlights(function(set)
   local bg = PAL.bg
   for _, cls in ipairs(CLASSES) do
-    for i, c in ipairs(PAL[cls]) do api.nvim_set_hl(0, 'UpGal' .. cls .. i, { fg = c, bg = bg, bold = i >= 11 }) end
+    for i, c in ipairs(PAL[cls]) do set('UpGal' .. cls .. i, { fg = c, bg = bg, bold = i >= 11 }) end
   end
-  for i, c in ipairs(PAL.field) do api.nvim_set_hl(0, 'UpGalField' .. i, { fg = c, bg = bg }) end
-  api.nvim_set_hl(0, 'UpGalSpark', { fg = '#ffffff', bg = bg, bold = true })
-  api.nvim_set_hl(0, 'UpGalBg', { fg = PAL.text, bg = bg })
-  api.nvim_set_hl(0, 'UpGalText', { fg = PAL.text, bg = bg, italic = true })
-  api.nvim_set_hl(0, 'UpGalTitle', { fg = PAL.title, bg = bg, bold = true })
-  api.nvim_set_hl(0, 'UpGalBorder', { fg = PAL.border, bg = bg })
-end
-define_hl()
-api.nvim_create_autocmd('ColorScheme', { callback = define_hl })
+  for i, c in ipairs(PAL.field) do set('UpGalField' .. i, { fg = c, bg = bg }) end
+  set('UpGalSpark', { fg = '#ffffff', bg = bg, bold = true })
+  set('UpGalBg', { fg = PAL.text, bg = bg })
+  set('UpGalText', { fg = PAL.text, bg = bg, italic = true })
+  set('UpGalTitle', { fg = PAL.title, bg = bg, bold = true })
+  set('UpGalBorder', { fg = PAL.border, bg = bg })
+end)
 
 -- ---- the stars ------------------------------------------------------------------------------
 
@@ -244,15 +243,7 @@ local function compose(s, now)
   return out, marks
 end
 
-local function wrap(text, w)
-  local lines, cur = {}, ''
-  for word in text:gmatch('%S+') do
-    if #cur + #word + 1 > w then lines[#lines + 1] = cur; cur = word
-    else cur = cur == '' and word or (cur .. ' ' .. word) end
-  end
-  if cur ~= '' then lines[#lines + 1] = cur end
-  return lines
-end
+local wrap = util.wrap
 
 -- ---- the visit ----------------------------------------------------------------------------
 
@@ -274,13 +265,13 @@ function M.speak(lines, opts)
   local s = { t0 = uv.now(), cap_t0 = uv.now(), caption = {}, said = {}, frames = 0, lines = lines }
   state = s
   local buf = api.nvim_create_buf(false, true)
-  local win = api.nvim_open_win(buf, false, {
+  local win = anim.float(buf, false, {
     relative = 'editor', row = math.max(0, math.floor((vim.o.lines - H - CAP) / 2) - 2),
     col = math.floor((vim.o.columns - W) / 2) - 1, width = W, height = H + CAP,
-    style = 'minimal', border = 'rounded', title = ' ✧ ' .. M.NAME .. ' ✧ ', title_pos = 'center',
+    border = 'rounded', title = ' ✧ ' .. M.NAME .. ' ✧ ', title_pos = 'center',
     zindex = 200, focusable = false, noautocmd = true,
   })
-  vim.wo[win].winhighlight = 'NormalFloat:UpGalBg,FloatBorder:UpGalBorder,FloatTitle:UpGalTitle'
+  anim.winhl(win, 'NormalFloat:UpGalBg,FloatBorder:UpGalBorder,FloatTitle:UpGalTitle')
   s.buf, s.win = buf, win
   sound.play('cosmos')
 

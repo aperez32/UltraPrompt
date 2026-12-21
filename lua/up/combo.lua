@@ -9,6 +9,7 @@
 -- { n, score, hits, best_score, best_combo, record }.
 
 local events = require('up.events')
+local util = require('up.util')
 local uv = vim.uv
 local M = {}
 
@@ -18,13 +19,7 @@ M.state = { n = 0, hits = 0, score = 0, last = 0, started = 0 }
 local function path() return events.dir() .. '/game.json' end
 function M.records()
   if not M._rec then
-    M._rec = { best_score = 0, best_combo = 0, combos = 0 }
-    local f = io.open(path(), 'r')
-    if f then
-      local ok, d = pcall(vim.json.decode, f:read('*a'))
-      f:close()
-      if ok and type(d) == 'table' then M._rec = vim.tbl_extend('force', M._rec, d) end
-    end
+    M._rec = vim.tbl_extend('force', { best_score = 0, best_combo = 0, combos = 0 }, util.read_json(path()) or {})
   end
   return M._rec
 end
@@ -42,8 +37,7 @@ end
 
 local function save()
   if M._nosave or require('up.stats').persist == false then return end
-  local f = io.open(path(), 'w')
-  if f then f:write(vim.json.encode(M.records())); f:close() end
+  util.write_json(path(), M.records())
 end
 
 local function emit(kind, d, sid) events.emit({ src = 'up', sid = sid, kind = kind, d = d }) end

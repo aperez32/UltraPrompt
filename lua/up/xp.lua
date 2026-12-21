@@ -13,6 +13,7 @@
 -- Emits: up.xp { amount, reason, xp, level }, up.level { level, title,
 -- prev_level, new_title (only when the title changed) }.
 
+local util = require('up.util')
 local events = require('up.events')
 local uv = vim.uv
 local M = {}
@@ -62,13 +63,8 @@ local function fresh() return { level = 1, xp = math.floor(M.need(1) * M.START),
 local function path() return events.dir() .. '/xp.json' end
 function M.state()
   if not M._s then
-    M._s = fresh()
-    local f = io.open(path(), 'r')
-    if f then
-      local ok, d = pcall(vim.json.decode, f:read('*a'))
-      f:close()
-      if ok and type(d) == 'table' and d.level then M._s = vim.tbl_extend('force', fresh(), d) end
-    end
+    local d = util.read_json(path())
+    M._s = vim.tbl_extend('force', fresh(), d and d.level and d or {})
   end
   return M._s
 end
@@ -80,8 +76,7 @@ local function save()
   save_timer:start(2000, 0, vim.schedule_wrap(function()
     save_timer:close()
     save_timer = nil
-    local f = io.open(path(), 'w')
-    if f then f:write(vim.json.encode(M.state())); f:close() end
+    util.write_json(path(), M.state())
   end))
 end
 

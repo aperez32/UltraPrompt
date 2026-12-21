@@ -11,6 +11,8 @@
 --
 -- Emits up.achievement { id, name, desc, rarity, xp }.
 
+local anim = require('up.anim')
+local util = require('up.util')
 local events = require('up.events')
 local api = vim.api
 local uv = vim.uv
@@ -111,20 +113,13 @@ local function fresh() return { unlocked = {}, counts = {} } end
 local function path() return events.dir() .. '/achievements.json' end
 function M.state()
   if not M._s then
-    M._s = fresh()
-    local f = io.open(path(), 'r')
-    if f then
-      local ok, d = pcall(vim.json.decode, f:read('*a'))
-      f:close()
-      if ok and type(d) == 'table' then M._s = vim.tbl_extend('force', fresh(), d) end
-    end
+    M._s = vim.tbl_extend('force', fresh(), util.read_json(path()) or {})
   end
   return M._s
 end
 local function save()
   if M._nosave or require('up.stats').persist == false then return end
-  local f = io.open(path(), 'w')
-  if f then f:write(vim.json.encode(M.state())); f:close() end
+  util.write_json(path(), M.state())
 end
 
 -- A throwaway set (demos): nothing unlocked, never saved.
@@ -192,17 +187,15 @@ end
 
 -- ---- the unlock box: slides up from the bottom, one at a time ---------------------------------
 
-local function define_hl()
+util.highlights(function(set)
   for k, r in pairs(M.RARITY) do
-    api.nvim_set_hl(0, 'UpAch_' .. k, { fg = r.color, bg = '#0b0d12', bold = true })
-    api.nvim_set_hl(0, 'UpAchBorder_' .. k, { fg = r.color, bg = '#0b0d12', bold = true })
+    set('UpAch_' .. k, { fg = r.color, bg = '#0b0d12', bold = true })
+    set('UpAchBorder_' .. k, { fg = r.color, bg = '#0b0d12', bold = true })
   end
-  api.nvim_set_hl(0, 'UpAchBg', { fg = '#e8eef5', bg = '#0b0d12' })
-  api.nvim_set_hl(0, 'UpAchDim', { fg = '#7d8796', bg = '#0b0d12' })
-  api.nvim_set_hl(0, 'UpAchHead', { fg = '#ffd000', bg = '#0b0d12', bold = true })
-end
-define_hl()
-api.nvim_create_autocmd('ColorScheme', { callback = define_hl })
+  set('UpAchBg', { fg = '#e8eef5', bg = '#0b0d12' })
+  set('UpAchDim', { fg = '#7d8796', bg = '#0b0d12' })
+  set('UpAchHead', { fg = '#ffd000', bg = '#0b0d12', bold = true })
+end)
 
 local boxes, showing = {}, false
 local ns = api.nvim_create_namespace('up.achievements')
@@ -230,11 +223,11 @@ local function show_next()
   api.nvim_buf_set_extmark(buf, ns, 1, 0, { end_col = #lines[2], hl_group = 'UpAch_' .. d.rarity })
   api.nvim_buf_set_extmark(buf, ns, 2, 0, { end_col = #lines[3], hl_group = 'UpAchDim' })
   api.nvim_buf_set_extmark(buf, ns, 3, 0, { end_col = #lines[4], hl_group = 'UpAch_' .. d.rarity })
-  local win = api.nvim_open_win(buf, false, {
+  local win = anim.float(buf, false, {
     relative = 'editor', row = vim.o.lines - 2, col = col, width = w, height = 1,
-    style = 'minimal', border = 'rounded', zindex = 255, focusable = false, noautocmd = true,
+    border = 'rounded', zindex = 255, focusable = false, noautocmd = true,
   })
-  vim.wo[win].winhighlight = 'NormalFloat:UpAchBg,FloatBorder:UpAchBorder_' .. d.rarity
+  anim.winhl(win, 'NormalFloat:UpAchBg,FloatBorder:UpAchBorder_' .. d.rarity)
   require('up.sound').play('achieve')
   local t0, hold = uv.now(), d.rarity == 'legendary' and 4500 or 3200
   local rain = require('up.banner').RAINBOW
@@ -261,7 +254,7 @@ local function show_next()
     end
     api.nvim_win_set_config(win, { relative = 'editor', row = math.min(row, vim.o.lines - 2 - h), col = col, height = h })
     if d.rarity == 'legendary' or d.rarity == 'epic' then
-      vim.wo[win].winhighlight = 'NormalFloat:UpAchBg,FloatBorder:' .. (d.rarity == 'legendary' and ('UpBannerBorder' .. (frame % #rain + 1)) or 'UpAchBorder_epic')
+      anim.winhl(win, 'NormalFloat:UpAchBg,FloatBorder:' .. (d.rarity == 'legendary' and ('UpBannerBorder' .. (frame % #rain + 1)) or 'UpAchBorder_epic'))
     end
   end)
 end
@@ -304,11 +297,11 @@ function M.toggle_list()
   api.nvim_buf_set_lines(buf, 0, -1, false, lines)
   for _, m in ipairs(marks) do api.nvim_buf_set_extmark(buf, ns, m[1], 0, { end_col = #lines[m[1] + 1], hl_group = m[2] }) end
   local h = math.min(#lines, vim.o.lines - 4)
-  list_win = api.nvim_open_win(buf, false, {
+  list_win = anim.float(buf, false, {
     relative = 'editor', row = math.floor((vim.o.lines - h) / 2) - 1, col = math.floor((vim.o.columns - w - 2) / 2),
-    width = w + 1, height = h, style = 'minimal', border = 'rounded', zindex = 160, focusable = true, noautocmd = true,
+    width = w + 1, height = h, border = 'rounded', zindex = 160, focusable = true, noautocmd = true,
   })
-  vim.wo[list_win].winhighlight = 'NormalFloat:UpAchBg,FloatBorder:UpAchHead'
+  anim.winhl(list_win, 'NormalFloat:UpAchBg,FloatBorder:UpAchHead')
   return list_win
 end
 

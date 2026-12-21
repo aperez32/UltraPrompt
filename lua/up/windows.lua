@@ -7,10 +7,13 @@
 -- up.sessions keeps its interface (list, cur, side_win, side_buf, main) for
 -- the window you are looking at; leaving a tab page saves those into its
 -- window and entering one loads them back. Session ids stay app-wide
--- (sessions.by_id), so a background window's agents keep reporting.
+-- (sessions.by_id), so a background window's agents keep reporting. Effects
+-- (banners, characters, coins...) are app-wide too: they come along when you
+-- flip, mid-animation (anim.follow).
 --
 -- Events: up.window { kind = 'switch'|'new'|'close', name }.
 
+local util = require('up.util')
 local api = vim.api
 local events = require('up.events')
 local M = { list = {}, cur = 0 }
@@ -183,8 +186,7 @@ function M.strip()
   return ' ' .. table.concat(parts, '%#UpWinOther# · %*') .. '  '
 end
 
-local function define_hl()
-  local set = function(n, o) api.nvim_set_hl(0, n, o) end
+local function colors(set)
   set('UpWinCur', { fg = '#000000', bg = '#ffb000', bold = true })
   set('UpWinOther', { fg = '#a9b6c8', bg = '#1d2430' })
   set('UpWinBusy', { fg = '#22d3d0', bg = '#1d2430', bold = true })
@@ -197,8 +199,7 @@ end
 function M.setup()
   if M._setup then return end
   M._setup = true
-  define_hl()
-  api.nvim_create_autocmd('ColorScheme', { callback = define_hl })
+  util.highlights(colors)
   vim.o.showtabline = 0 -- the strip at the bottom left is our tab line
   local cwd = vim.fn.getcwd()
   M.list = { { tab = api.nvim_get_current_tabpage(), cwd = cwd, name = project_name(cwd), state = {} } }
@@ -206,6 +207,7 @@ function M.setup()
   save(M.list[1])
   api.nvim_create_autocmd('TabLeave', { callback = function() save(M.current()) end })
   api.nvim_create_autocmd('TabEnter', { callback = function()
+    require('up.anim').follow()
     local i = M.index_of_tab(api.nvim_get_current_tabpage())
     if not i then return end
     M.cur = i

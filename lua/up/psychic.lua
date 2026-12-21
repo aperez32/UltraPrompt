@@ -18,6 +18,7 @@
 -- Nothing leaves the machine and nothing new is stored: prompt first words
 -- are counted in memory only. Speech is macOS `say`.
 
+local util = require('up.util')
 local sound = require('up.sound')
 local model3d = require('up.model3d')
 local anim = require('up.anim')
@@ -44,20 +45,18 @@ local PAL = {
   border = '#3a1f63',
 }
 
-local function define_hl()
+util.highlights(function(set)
   local bg = PAL.bg
-  for i, c in ipairs(PAL.brain) do api.nvim_set_hl(0, 'UpPsyBrain' .. i, { fg = c, bg = bg }) end
-  for i, c in ipairs(PAL.ripple) do api.nvim_set_hl(0, 'UpPsyRipple' .. i, { fg = c, bg = bg, bold = i >= 4 }) end
-  api.nvim_set_hl(0, 'UpPsySpark', { fg = PAL.spark, bg = bg, bold = true })
-  api.nvim_set_hl(0, 'UpPsyBg', { fg = PAL.brain[6], bg = bg })
-  api.nvim_set_hl(0, 'UpPsyText', { fg = PAL.text, bg = bg, italic = true })
-  api.nvim_set_hl(0, 'UpPsyBorder', { fg = PAL.border, bg = bg })
-  api.nvim_set_hl(0, 'UpPsyTitle', { fg = PAL.title, bg = bg, bold = true })
+  for i, c in ipairs(PAL.brain) do set('UpPsyBrain' .. i, { fg = c, bg = bg }) end
+  for i, c in ipairs(PAL.ripple) do set('UpPsyRipple' .. i, { fg = c, bg = bg, bold = i >= 4 }) end
+  set('UpPsySpark', { fg = PAL.spark, bg = bg, bold = true })
+  set('UpPsyBg', { fg = PAL.brain[6], bg = bg })
+  set('UpPsyText', { fg = PAL.text, bg = bg, italic = true })
+  set('UpPsyBorder', { fg = PAL.border, bg = bg })
+  set('UpPsyTitle', { fg = PAL.title, bg = bg, bold = true })
   -- the fake shell: the terminal's own default colors (no fg/bg), like a real prompt
-  api.nvim_set_hl(0, 'UpPsyBlack', {})
-end
-define_hl()
-api.nvim_create_autocmd('ColorScheme', { callback = define_hl })
+  set('UpPsyBlack', {})
+end)
 
 local LUM = {}
 for i = 1, #model3d.CHARS do LUM[model3d.CHARS:sub(i, i)] = i end
@@ -147,15 +146,7 @@ local function compose(s, lines, now)
   return out, marks
 end
 
-local function wrap(text, w)
-  local lines, cur = {}, ''
-  for word in text:gmatch('%S+') do
-    if #cur + #word + 1 > w then lines[#lines + 1] = cur; cur = word
-    else cur = cur == '' and word or (cur .. ' ' .. word) end
-  end
-  if cur ~= '' then lines[#lines + 1] = cur end
-  return lines
-end
+local wrap = util.wrap
 
 local function say(s, text, done)
   s.caption, s.cap_t0, s.speaking = wrap(text, W - 2), uv.now(), true
@@ -256,8 +247,8 @@ M._watch_keys = watch_keys
 
 -- ---- what it "knows" ---------------------------------------------------------------------
 
-local function commas(n) return require('up.sidebar').commas(math.floor(n)) end
-local function pick(t) return t[math.random(#t)] end
+local commas = util.commas
+local pick = util.pick
 -- What it has watched you do since ULTRAPROMPT started, all in memory: counts
 -- from up.human's events (switching, mashing, walking away), the shape of your
 -- prompts, your typing speed. Never written anywhere; gone when you quit.
@@ -390,7 +381,12 @@ end
 function M.telekinesis(done)
   local sessions = require('up.sessions')
   local juice, flash = require('up.juice'), require('up.flash')
-  local home = sessions.cur
+  local windows = require('up.windows')
+  local home, home_window = sessions.cur, windows.current()
+  local function at_home() return windows.current() == home_window end
+  local function put_back()
+    if sessions.list[home] and sessions.cur ~= home then sessions.switch(home) end
+  end
   local n = #sessions.list
   sound.play('zap')
   flash.pulse({ duration = 900 })
@@ -403,13 +399,25 @@ function M.telekinesis(done)
   local moves = math.min(8, n * 2)
   for k = 1, moves do
     anim.after(k * 420, function()
-      if #sessions.list >= 2 then sessions.next() end
+      if at_home() and #sessions.list >= 2 then sessions.next() end -- not in a window you flipped to
       juice.shake(180)
       sound.play('tick' .. math.min(16, k * 2))
     end)
   end
   anim.after((moves + 1) * 420 + 200, function()
-    if sessions.list[home] and sessions.cur ~= home then sessions.switch(home) end
+    if at_home() then
+      put_back()
+    else -- you flipped away meanwhile: put it back when you return
+      local events = require('up.events')
+      local function back()
+        if not at_home() and vim.tbl_contains(windows.list, home_window) then return end
+        vim.schedule(function()
+          events.off('up.window', back)
+          if at_home() then put_back() end
+        end)
+      end
+      events.on('up.window', back)
+    end
     done()
   end)
 end
@@ -459,11 +467,11 @@ function M.blackout(opts)
     end
   end
   draw(true)
-  local win = api.nvim_open_win(buf, false, {
+  local win = anim.float(buf, false, {
     relative = 'editor', row = 0, col = 0, width = vim.o.columns, height = vim.o.lines,
-    style = 'minimal', border = 'none', zindex = 300, focusable = false, noautocmd = true,
+    border = 'none', zindex = 300, focusable = false, noautocmd = true,
   })
-  vim.wo[win].winhighlight = 'NormalFloat:UpPsyBlack'
+  anim.winhl(win, 'NormalFloat:UpPsyBlack')
   local b = { buf = buf, win = win, prompt = prompt }
   M.black = b
   local blink = anim.every(530, function(frame) draw(frame % 2 == 0) end)

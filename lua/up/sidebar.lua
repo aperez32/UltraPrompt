@@ -8,6 +8,7 @@
 --
 -- Border color follows state; busy cards pulse, waiting cards blink.
 
+local util = require('up.util')
 local stats = require('up.stats')
 local api = vim.api
 local uv = vim.uv
@@ -17,8 +18,7 @@ local SPIN = { '⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '�
 local ICON = { Edit = '✎', MultiEdit = '✎', Write = '✚', NotebookEdit = '✎', Read = '◉', Bash = '$', Grep = '⌕',
   Glob = '⌕', WebFetch = '⇣', WebSearch = '⌕', Task = '◆', Agent = '◆', TodoWrite = '☐' }
 
-local function define_hl()
-  local set = function(n, o) api.nvim_set_hl(0, n, o) end
+util.highlights(function(set)
   set('UpCardIdle', { fg = '#3a4556' })
   set('UpCardBusyA', { fg = '#22d3d0' })
   set('UpCardBusyB', { fg = '#127a80' })
@@ -40,9 +40,7 @@ local function define_hl()
   set('UpSubRun', { fg = '#22d3d0' })
   set('UpSubDone', { fg = '#2e9e62' })
   set('UpSubFail', { fg = '#ff5c7a' })
-end
-define_hl()
-api.nvim_create_autocmd('ColorScheme', { callback = define_hl })
+end)
 
 local dw = api.nvim_strwidth
 local function fit(s, w)
@@ -194,15 +192,7 @@ function M.sid_at(row)
   return best
 end
 
-local function commas(x)
-  local s = tostring(math.floor(x))
-  while true do
-    local k
-    s, k = s:gsub('^(-?%d+)(%d%d%d)', '%1,%2')
-    if k == 0 then return s end
-  end
-end
-M.commas = commas
+local commas = util.commas
 
 -- The combo meter under the header: lines + highlights (rows relative).
 local function combo_block(frame)
@@ -300,16 +290,11 @@ function M.render(list, cur, buf)
     vim.bo[buf].modifiable = false
     M._text, M._buf = text, buf
   end
-  local spans, sig = {}, {}
+  local spans = {}
   for i, h in ipairs(hls) do
     spans[i] = { h[1] - 1, h[2], h[3], h[4], h[4]:find('^UpHot') and 300 or h[4]:find('Card[BIWDE]') and 100 or 200 }
-    sig[i] = h[1] .. ',' .. h[2] .. ',' .. h[3] .. h[4]
   end
-  sig = buf .. ':' .. table.concat(sig, ';')
-  if sig ~= M._sig then
-    require('up.paint').set(buf, spans)
-    M._sig = sig
-  end
+  require('up.paint').set(buf, spans) -- redraws only the rows that changed
 end
 
 return M

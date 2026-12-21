@@ -10,6 +10,7 @@
 --          again, and the new instance resumes each session (e.g. claude
 --          --resume keeps the conversation). For picking up code changes.
 
+local util = require('up.util')
 local api = vim.api
 local uv = vim.uv
 local M = {}
@@ -94,8 +95,7 @@ end
 function M.restart(opts)
   opts = opts or {}
   if not opts.force and not confirmed('restart') then return false end
-  local f = io.open(M.restart_file(), 'w')
-  if f then f:write(vim.json.encode(M.saved_state())); f:close() end
+  util.write_json(M.restart_file(), M.saved_state())
   if opts.dry then return true end
   exit(M.RESTART_CODE)
   return true
@@ -181,12 +181,9 @@ end
 -- On startup: resume the sessions a restart left (if it was just now).
 function M.restore()
   local path = M.restart_file()
-  local f = io.open(path, 'r')
-  if not f then return 0 end
-  local ok, d = pcall(vim.json.decode, f:read('*a'))
-  f:close()
+  local d = util.read_json(path)
   os.remove(path)
-  if not ok or type(d) ~= 'table' or os.time() - (d.at or 0) > 120 then return 0 end
+  if not d or os.time() - (d.at or 0) > 120 then return 0 end
   M.restarting = true
   return M.resume_all(d.sessions or {}, 'restarted', d)
 end
@@ -202,17 +199,10 @@ function M.save_workspace(opts)
   if M.restoring_workspace then return end -- don't record a half-restored set
   local state = M.saved_state()
   if #state.sessions == 0 and opts.keep_if_empty then return end
-  local f = io.open(M.workspace_file(), 'w')
-  if f then f:write(vim.json.encode(state)); f:close() end
+  util.write_json(M.workspace_file(), state)
 end
 
-function M.workspace()
-  local f = io.open(M.workspace_file(), 'r')
-  if not f then return nil end
-  local ok, d = pcall(vim.json.decode, f:read('*a'))
-  f:close()
-  return ok and type(d) == 'table' and d or nil
-end
+function M.workspace() return util.read_json(M.workspace_file()) end
 
 -- :UpContinue / Alt-c / bin/ultraprompt --continue
 function M.continue()

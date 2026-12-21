@@ -2,6 +2,7 @@
 -- today / all time (today and all-time persisted), and per-minute series for
 -- sparklines. Fed entirely by the event bus.
 
+local util = require('up.util')
 local events = require('up.events')
 local uv = vim.uv
 local M = { sessions = {}, minutes = {} }
@@ -202,6 +203,8 @@ H.PermissionRequest = function(s, e)
   s.waiting_for = (e.raw or {}).tool_name
   set_state(s, 'waiting')
 end
+-- you answered (from adapters that can tell; otherwise the tool finishing says so)
+H.PermissionAnswered = function(s) end_wait(s) end
 H.PermissionDenied = function(s) add(s, 'perm_denied'); end_wait(s) end
 H.Notification = function(s, e)
   local t = e.d.notification_type
@@ -242,7 +245,7 @@ H.StopFailure = function(s, e)
   set_state(s, 'error')
   events.emit({ src = 'up', sid = s.sid, kind = 'up.turn_failed', d = vim.tbl_extend('force', t or {}, { error = e.d.error or e.d.reason }) })
 end
-H.Interrupt = function(s) add(s, 'interrupts'); end_turn(s); set_state(s, 'idle') end
+H.Interrupt = function(s) add(s, 'interrupts'); end_turn(s); s.pending = {}; set_state(s, 'idle') end
 -- The conversation ended, not always the program: /resume and /clear move on to
 -- another one in the same process. A card is 'exited' when its process is
 -- (sessions.lua's on_exit); without a live one, take the event's word for it.
@@ -311,11 +314,8 @@ end
 local function path() return events.dir() .. '/stats.json' end
 
 function M.load()
-  local f = io.open(path(), 'r')
-  if not f then return end
-  local ok, data = pcall(vim.json.decode, f:read('*a'))
-  f:close()
-  if ok and type(data) == 'table' and data.alltime then
+  local data = util.read_json(path())
+  if data and data.alltime then
     M.store.alltime = vim.tbl_extend('keep', data.alltime, bucket())
     M.store.days = data.days or {}
     for d, b in pairs(M.store.days) do M.store.days[d] = vim.tbl_extend('keep', b, bucket()) end
@@ -329,12 +329,7 @@ function M.save()
   local keys = vim.tbl_keys(M.store.days)
   table.sort(keys)
   for i = 1, #keys - 90 do M.store.days[keys[i]] = nil end
-  local tmp = path() .. '.tmp'
-  local f = io.open(tmp, 'w')
-  if not f then return end
-  f:write(vim.json.encode(M.store))
-  f:close()
-  os.rename(tmp, path())
+  util.write_json(path(), M.store)
 end
 
 local save_timer

@@ -1,8 +1,9 @@
--- Sound: synthesized sound effects (written once as WAV files, played with
--- afplay) and a spoken announcer (`say` with a hardcoded voice).
+-- Sound: synthesized sound effects (written once as WAV files, played by one
+-- small player process, or afplay without it) and a spoken announcer (`say`
+-- with a hardcoded voice).
 --
--- Everything runs in detached child processes with kill timeouts, so a hung
--- player can never block the editor. Never enumerate voices (`say -v '?'`
+-- Everything runs in child processes with kill timeouts, so a hung player
+-- can never block the editor. Never enumerate voices (`say -v '?'`
 -- can hang); the voice is fixed with one fallback to the system default.
 
 local uv = vim.uv
@@ -12,9 +13,12 @@ M.muted = os.getenv('UP_MUTE') == '1'
 M.voice = 'Zarvox'
 M.volume = 0.6
 M.max_voices = 6 -- concurrent effects
+-- Busy agents make many tool calls a second: ticks get two of the voices, so
+-- the rest stay free for sounds that matter (a jackpot).
+M.max_ticks = 2
 
 local RATE = 22050
-local active = 0
+local active, ticks = 0, 0
 local speech = nil -- current `say` process
 
 local function sfx_dir()
@@ -226,15 +230,92 @@ local function run(cmd, args, timeout_ms, on_exit)
   return handle
 end
 
+-- ---- the player (programs/sfx.c) ----------------------------------------------
+-- One process that keeps the effects in memory and mixes them. afplay is a
+-- process per sound: ~35ms of CPU and ~0.9s alive even for a 45ms tick. It
+-- starts with the first sound and ends with us (its stdin closes). Whatever it
+-- can't play goes to afplay, and after MAX_CRASHES so does everything.
+
+M.MAX_CRASHES = 3
+M.STUCK_MS = 5000 -- no effect is this long
+M.crashes = 0
+function M.player_bin() return require('up').root .. '/.deps/sfx/sfx' end
+
+local player = nil -- { handle, stdin, stdout, timer, jobs = { [id] = { path, volume, on_exit, t0 } } }
+local last_id = 0
+function M.player_pid() return player and player.handle:get_pid() end
+
+local function afplay(job) return run('afplay', { job.path, '-v', tostring(job.volume) }, 5000, job.on_exit) end
+
+local function finish(p, id, played)
+  local job = p.jobs[id]
+  if not job then return end
+  p.jobs[id] = nil
+  local ms = (uv.hrtime() - job.t0) / 1e6
+  if played then vim.schedule(function() job.on_exit(0, ms) end)
+  elseif ms < 1000 then afplay(job)
+  else vim.schedule(function() job.on_exit(-1, ms) end) end -- too late to be worth hearing
+end
+
+local function start_player()
+  if player or M.crashes >= M.MAX_CRASHES or not uv.fs_stat(M.player_bin()) then return player end
+  local p = { stdin = uv.new_pipe(false), stdout = uv.new_pipe(false), timer = uv.new_timer(), jobs = {} }
+  p.handle = uv.spawn(M.player_bin(), { args = {}, stdio = { p.stdin, p.stdout, nil } }, function()
+    if player == p then player = nil end
+    M.crashes = M.crashes + 1 -- it only ends by itself when we do
+    for _, h in ipairs({ p.handle, p.stdin, p.stdout, p.timer }) do if not h:is_closing() then h:close() end end
+    for _, id in ipairs(vim.tbl_keys(p.jobs)) do finish(p, id, false) end
+  end)
+  if not p.handle then
+    M.crashes = M.crashes + 1
+    p.stdin:close(); p.stdout:close(); p.timer:close()
+    return nil
+  end
+  local buf = ''
+  p.stdout:read_start(function(_, data)
+    if not data then return end
+    buf = buf .. data
+    for line in buf:gmatch('([^\n]*)\n') do
+      local what, id = line:match('^(%a+) (%d+)$')
+      if id then finish(p, tonumber(id), what == 'done') end
+    end
+    buf = buf:match('[^\n]*$')
+  end)
+  player = p
+  return p
+end
+
+-- A sound still not finished after STUCK_MS: the player hangs, end it.
+local function watch_player(p)
+  if p.timer:is_closing() or p.timer:is_active() then return end
+  p.timer:start(M.STUCK_MS, 0, function()
+    local waiting = false
+    for _, job in pairs(p.jobs) do
+      if (uv.hrtime() - job.t0) / 1e6 >= M.STUCK_MS - 50 then return p.handle:kill('sigkill') end
+      waiting = true
+    end
+    if waiting then watch_player(p) end
+  end)
+end
+
 -- Play a sound effect. opts: { volume, force (play even when muted), on_exit }
 function M.play(name, opts)
   opts = opts or {}
   if (M.muted and not opts.force) or active >= M.max_voices then return nil end
-  active = active + 1
-  return run('afplay', { M.path(name), '-v', tostring(opts.volume or M.volume) }, 5000, function(code, ms)
-    active = active - 1
+  local tick = name:find('^tick') and 1 or 0
+  if tick == 1 and ticks >= M.max_ticks then return nil end
+  active, ticks = active + 1, ticks + tick
+  local job = { path = M.path(name), volume = opts.volume or M.volume, t0 = uv.hrtime(), on_exit = function(code, ms)
+    active, ticks = active - 1, ticks - tick
     if opts.on_exit then opts.on_exit(code, ms) end
-  end)
+  end }
+  local p = start_player()
+  if not p then return afplay(job) end
+  last_id = last_id + 1
+  p.jobs[last_id] = job
+  p.stdin:write(string.format('play %d %.3f %s\n', last_id, job.volume, job.path))
+  watch_player(p)
+  return job
 end
 
 -- ---- voice lines rendered ahead of time ----------------------------------------------
@@ -366,7 +447,7 @@ function M.say(text, opts)
   if M.muted and not opts.out then
     local timer = uv.new_timer()
     local id = {}
-    speech = { fake = timer, id = id, priority = prio }
+    speech = { fake = timer, id = id, priority = prio, on_stop = opts.on_exit }
     timer:start(math.max(400, #text * 55), 0, function()
       timer:close()
       vim.schedule(function()
@@ -389,7 +470,7 @@ function M.say(text, opts)
   end
   if opts.fx and M.fx_available() then
     local id = {}
-    speech = { id = id, priority = prio } -- rendering already counts as speaking
+    speech = { id = id, priority = prio, on_stop = opts.on_exit } -- rendering already counts as speaking
     M.prerender(text, opts, function(p)
       if not (speech and speech.id == id) then return end -- stopped meanwhile
       if not p then -- the effect failed: the plain voice instead
@@ -439,7 +520,10 @@ function M.stop_speech()
   speech = nil
   if not s then return end
   if s.fake and not s.fake:is_closing() then s.fake:stop(); s.fake:close() end
-  if s.handle and not s.handle:is_closing() then s.handle:kill('sigterm') end
+  if s.handle and not s.handle:is_closing() then s.handle:kill('sigterm') end -- its on_exit follows
+  -- no process to end it (muted, or still rendering): tell whoever waits for
+  -- the line, or a character that was cut off stands there forever
+  if s.on_stop then vim.schedule(function() s.on_stop(1, 0) end) end
 end
 
 return M

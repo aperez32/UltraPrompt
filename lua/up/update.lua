@@ -5,6 +5,7 @@
 -- releases (a source checkout has no VERSION file: git pull is its update).
 -- UP_NO_UPDATE_CHECK=1 turns the check off.
 
+local util = require('up.util')
 local uv = vim.uv
 local M = {}
 M.REPO = 'aperez32/UltraPrompt'
@@ -36,17 +37,6 @@ function M.newer(a, b)
 end
 
 local function state_file() return vim.fn.stdpath('state') .. '/update.json' end
-local function load()
-  local f = io.open(state_file(), 'r')
-  if not f then return {} end
-  local ok, d = pcall(vim.json.decode, f:read('*a'))
-  f:close()
-  return ok and type(d) == 'table' and d or {}
-end
-local function save(d)
-  local f = io.open(state_file(), 'w')
-  if f then f:write(vim.json.encode(d)); f:close() end
-end
 
 -- cb(tag or nil): the latest release's tag, from where /releases/latest redirects.
 function M.fetch_latest(cb)
@@ -73,12 +63,12 @@ function M.check(opts)
   if vim.env.UP_NO_UPDATE_CHECK == '1' then return end
   local current = M.current()
   if not current then return end -- a source checkout
-  local st = load()
+  local st = util.read_json(state_file()) or {}
   if not opts.force and st.checked_at and os.time() - st.checked_at < M.EVERY then return end
   M.fetch_latest(function(tag)
     st.checked_at = os.time()
     if tag then st.latest = tag end
-    save(st)
+    util.write_json(state_file(), st)
     M.announce(tag, current)
   end)
 end

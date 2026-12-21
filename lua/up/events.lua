@@ -2,12 +2,11 @@
 --   { t = epoch ms, sid = session id, src = 'hook'|'otel'|'metric'|'status'|'up',
 --     kind = 'PostToolUse' | 'api_request' | 'claude_code.cost.usage' | ..., d = data }
 -- and handed to subscribers, then appended to a daily JSONL log on disk
--- (~/.local/state/<app>/telemetry/events-YYYY-MM-DD.jsonl). Large fields are
--- trimmed before logging: tool outputs keep sizes and diff counts, not content.
+-- (~/.local/state/<app>/telemetry/events-YYYY-MM-DD.jsonl). The log keeps
+-- numbers and short identifiers only, never text: see M.for_log.
 
 local uv = vim.uv
-local M = { subs = {}, recent = {}, count = 0 }
-M.RECENT = 400
+local M = { subs = {} }
 
 local dir
 function M.dir()
@@ -31,11 +30,12 @@ function M.off(kind, fn)
   end
 end
 
--- ---- trimming for the log --------------------------------------------------
+-- ---- trimming: what handlers get in ev.d ------------------------------------
 
+-- at most n bytes, without cutting a character in half
 local function clip(s, n)
-  if type(s) ~= 'string' then return s end
-  return #s > n and (s:sub(1, n) .. '…') or s
+  if type(s) ~= 'string' or #s <= n then return s end
+  return s:sub(1, n + vim.str_utf_start(s, n + 1)) .. '…'
 end
 
 local function trim(v, depth)
@@ -51,13 +51,15 @@ local function trim(v, depth)
   return out
 end
 
--- Keep what telemetry needs from a hook payload, drop bulky content.
+-- Keep what handlers need from a hook payload, drop bulky content. (The whole
+-- payload is in ev.raw while handlers run.)
+local HOOK_DROP = { tool_response = true, tool_input = true, transcript_path = true, prompt = true, last_assistant_message = true }
 function M.slim_hook(p)
   local d = {}
   for k, v in pairs(p) do
-    if k ~= 'tool_response' and k ~= 'tool_input' and k ~= 'transcript_path' then d[k] = trim(v) end
+    if not HOOK_DROP[k] then d[k] = trim(v) end
   end
-  if p.prompt then d.prompt = clip(p.prompt, 200); d.prompt_len = #p.prompt end
+  if p.prompt then d.prompt_len = #p.prompt end
   if type(p.tool_input) == 'table' then
     local ti = {}
     for _, k in ipairs({ 'file_path', 'command', 'pattern', 'path', 'description', 'url', 'query', 'subagent_type', 'notebook_path' }) do
@@ -72,15 +74,13 @@ function M.slim_hook(p)
       tr.type = r.type
       tr.interrupted = r.interrupted
       tr.exit_code = r.exitCode or r.exit_code
-      if type(r.stdout) == 'string' then tr.stdout_tail = clip(r.stdout:sub(-200), 200) end
-      if type(r.stderr) == 'string' and #r.stderr > 0 then tr.stderr_tail = clip(r.stderr:sub(-200), 200) end
     end
     d.tool_response = tr
   end
   return d
 end
 
--- OpenTelemetry attributes for the log: no account identity (email, ids,
+-- OpenTelemetry attributes: no account identity (email, ids,
 -- org) and no full prompt/response text (lengths are kept). Live handlers
 -- still get everything in ev.raw.
 local OTEL_TEXT = { prompt = true, prompt_text = true, response = true, ['message.content'] = true }
@@ -92,7 +92,36 @@ function M.slim_otel(a)
   return d
 end
 
--- ---- persistence ------------------------------------------------------------
+-- ---- the log ----------------------------------------------------------------
+
+-- What may be written to disk: numbers, booleans, and the strings below when
+-- they look like an identifier (no spaces or slashes). It is a list of what to
+-- keep, not what to drop, so a field some agent adds tomorrow (a prompt, a
+-- reply, a command, an error message, a path) stays out by default.
+local LOG_TEXT = {}
+for _, k in ipairs({
+  'session_id', 'session.id', 'tool_use_id', 'request_id', 'hook_event_name', 'event.name',
+  'tool', 'tool_name', 'name', 'kind', 'type', 'state', 'source', 'trigger', 'model', 'decision', 'outcome',
+  'agent_type', 'subagent_type', 'permission_mode', 'notification_type', 'id', 'key', 'rarity', 'reason',
+}) do LOG_TEXT[k] = true end
+
+function M.for_log(v, key, depth)
+  local t = type(v)
+  if t == 'number' or t == 'boolean' then return v end
+  if t == 'string' then return LOG_TEXT[key] and #v <= 80 and v:find('^[%w_.:%-]+$') and v or nil end
+  depth = depth or 0
+  if t ~= 'table' or depth > 3 then return nil end
+  local out = {}
+  if vim.islist(v) then
+    for _, x in ipairs(v) do out[#out + 1] = M.for_log(x, key, depth + 1) end
+    return out
+  end
+  for k, x in pairs(v) do
+    -- a key can be text too (a question an agent asked, say)
+    if type(k) == 'string' and #k <= 60 and k:find('^[%w_.:%-]+$') then out[k] = M.for_log(x, k, depth + 1) end
+  end
+  return out
+end
 
 local pending, flush_timer = {}, nil
 local function flush()
@@ -113,9 +142,6 @@ function M.emit(ev)
     local s, us = uv.gettimeofday()
     ev.t = s * 1000 + math.floor(us / 1000)
   end
-  M.count = M.count + 1
-  table.insert(M.recent, ev)
-  if #M.recent > M.RECENT then table.remove(M.recent, 1) end
   for _, key in ipairs({ ev.kind, '*' }) do
     for _, fn in ipairs(M.subs[key] or {}) do
       local ok, e = pcall(fn, ev)
@@ -124,7 +150,7 @@ function M.emit(ev)
   end
   ev.raw = nil -- full payloads (file contents...) are for live handlers only
   if persist and ev.src ~= 'status' then
-    local ok, line = pcall(vim.json.encode, { t = ev.t, sid = ev.sid, src = ev.src, kind = ev.kind, d = ev.d })
+    local ok, line = pcall(vim.json.encode, { t = ev.t, sid = ev.sid, src = ev.src, kind = ev.kind, d = M.for_log(ev.d) })
     if ok then pending[#pending + 1] = line end
     -- one write a second at most, and no timer at all while nothing happens
     if not flush_timer then flush_timer = uv.new_timer() end

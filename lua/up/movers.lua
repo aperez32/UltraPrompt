@@ -6,6 +6,7 @@
 -- count as a surge. The hottest metric (heat >= HOT) flashes wherever it is
 -- shown; a big jump emits `up.surge`.
 
+local util = require('up.util')
 local events = require('up.events')
 local uv = vim.uv
 local M = { scopes = {} }
@@ -16,11 +17,7 @@ M.HOT = 1.5     -- heat needed to count as the hottest
 M.SURGE = 3     -- heat that emits up.surge (overall scope only)
 M.SURGE_GAP = 30000
 
-local function n(x)
-  if x >= 1e6 then return string.format('%.1fM', x / 1e6) end
-  if x >= 1e4 then return string.format('%.1fk', x / 1e3) end
-  return tostring(math.floor(x + 0.5))
-end
+local n = util.short
 local function secs(ms) return string.format('%.0fs', ms / 1000) end
 
 -- key, label, floor (minimum "normal" 10s growth), value from a bucket (+ live session record)
@@ -94,12 +91,10 @@ function M.sample()
 end
 
 -- flashing highlight for the hottest number (alternates every frame)
-local function define_hl()
-  vim.api.nvim_set_hl(0, 'UpHotA', { fg = '#000000', bg = '#ffd000', bold = true })
-  vim.api.nvim_set_hl(0, 'UpHotB', { fg = '#ff3b5c', bg = '#2a0d10', bold = true })
-end
-define_hl()
-vim.api.nvim_create_autocmd('ColorScheme', { callback = define_hl })
+util.highlights(function(set)
+  set('UpHotA', { fg = '#000000', bg = '#ffd000', bold = true })
+  set('UpHotB', { fg = '#ff3b5c', bg = '#2a0d10', bold = true })
+end)
 function M.flash_hl(frame) return frame % 2 == 0 and 'UpHotA' or 'UpHotB' end
 
 function M.setup()

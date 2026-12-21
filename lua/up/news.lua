@@ -2,15 +2,15 @@
 -- agent in another window finishes, fails or needs you. Headlines that come
 -- in while it runs join the crawl.
 
+local anim = require('up.anim')
+local util = require('up.util')
 local api = vim.api
 local M = { queue = {}, cps = 28 } -- characters per second
 
-local function define_hl()
-  api.nvim_set_hl(0, 'UpNews', { fg = '#ffffff', bg = '#b0001e', bold = true })
-  api.nvim_set_hl(0, 'UpNewsLabel', { fg = '#000000', bg = '#ffd000', bold = true })
-end
-define_hl()
-api.nvim_create_autocmd('ColorScheme', { callback = define_hl })
+util.highlights(function(set)
+  set('UpNews', { fg = '#ffffff', bg = '#b0001e', bold = true })
+  set('UpNewsLabel', { fg = '#000000', bg = '#ffd000', bold = true })
+end)
 
 local LABEL = ' BREAKING NEWS '
 local run -- { win, buf, text, t0 }
@@ -34,9 +34,9 @@ function M.push(headline)
   local row = vim.o.lines - vim.o.cmdheight - 2 -- just above the status line
   local buf = api.nvim_create_buf(false, true)
   vim.bo[buf].bufhidden = 'wipe'
-  local win = api.nvim_open_win(buf, false, { relative = 'editor', row = row, col = 0, width = width, height = 1,
-    style = 'minimal', focusable = false, zindex = 240, noautocmd = true })
-  vim.wo[win].winhighlight = 'Normal:UpNews'
+  local win = anim.float(buf, false, { relative = 'editor', row = row, col = 0, width = width, height = 1,
+    focusable = false, zindex = 240, noautocmd = true })
+  anim.winhl(win, 'NormalFloat:UpNews')
   run = { win = win, buf = buf, text = headline, t0 = vim.uv.now() }
   require('up.sound').play('blip')
   local ns = api.nvim_create_namespace('up_news')

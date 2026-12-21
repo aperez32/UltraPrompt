@@ -162,7 +162,12 @@ function M.setup(opts)
   cmd('UpRoll', function(a) require('up.wingman').roll({ line = a.args ~= '' and a.args or nil }) end, { nargs = '?' })
   cmd('UpFlash',function() require('up.flash').pulse({ duration = 1500 }); require('up.flash').strobe(nil, 6) end, {})
   cmd('UpSound', function(a) require('up.sound').play(a.args ~= '' and a.args or 'combo') end, { nargs = '?', complete = function() return vim.tbl_keys(require('up.sound').effects) end })
-  cmd('UpDemo', function(a) require('up.demo').run({ which = a.args ~= '' and a.args or 1 }) end, { nargs = '?', complete = function() return { '1', '2' } end })
+  cmd('UpDemo', function(a)
+    if a.args == 'tour' or a.args == '3' then return require('up.tour').run() end
+    require('up.demo').run({ which = a.args ~= '' and a.args or 1 })
+  end, { nargs = '?', complete = function() return { '1', '2', 'tour' } end })
+  cmd('UpTour', function(a) require('up.tour').command(a.args) end,
+    { nargs = '?', complete = function() return { 'stop', 'close' } end, desc = 'the feature tour: every feature, checked off as it happens' })
   cmd('UpResume', function(a) require('up.resume').command(a.args) end,
     { nargs = '?', desc = 'resume an agent session here (picker, an id, or last)' })
   cmd('UpContinue', function() require('up.app').continue() end, { desc = 'reopen the agent sessions you had up last time' })

@@ -27,6 +27,7 @@
 -- SessionStart only fires with the first prompt, so a session nobody typed
 -- into has no pairing, and no rollout either: nothing to resume.
 
+local util = require('up.util')
 local uv = vim.uv
 local M = { name = 'codex', label = 'Codex', bin = 'codex' }
 
@@ -45,15 +46,6 @@ local function sorted_events()
   local list = vim.tbl_keys(M.EVENTS)
   table.sort(list)
   return list
-end
-
--- ---- version --------------------------------------------------------------------
-
-M._version = nil
-function M.probe()
-  pcall(vim.system, { M.bin, '--version' }, { text = true }, function(r)
-    M._version = r and r.stdout and r.stdout:match('(%d+%.%d+%.%d+)') or false
-  end)
 end
 
 -- ---- launching ---------------------------------------------------------------------
@@ -143,10 +135,7 @@ local function tool(p)
   return { tool_name = M.TOOLS[name] or name, tool_input = input }
 end
 
-local function decode(line)
-  local ok, d = pcall(vim.json.decode, line, { luanil = { object = true, array = true } })
-  return ok and type(d) == 'table' and d or nil
-end
+local decode = util.decode
 
 -- How a shell call ended, from the rollout. The Bash PostToolUse payload has
 -- only the output, not the exit code, but Codex has already written the
@@ -286,13 +275,7 @@ local function pairs_path() return vim.fn.stdpath('state') .. '/codex-sessions.j
 
 local function load_pairs()
   if pairs_cache then return pairs_cache end
-  pairs_cache = {}
-  local f = io.open(pairs_path(), 'r')
-  if f then
-    local d = decode(f:read('*a') or '')
-    f:close()
-    if d then pairs_cache = d end
-  end
+  pairs_cache = util.read_json(pairs_path()) or {}
   return pairs_cache
 end
 
@@ -310,10 +293,7 @@ function store.pair(ours, id, path)
     table.sort(keys, function(a, b) return (map[a].at or 0) > (map[b].at or 0) end)
     for i = 501, #keys do map[keys[i]] = nil end
   end
-  vim.fn.mkdir(vim.fn.fnamemodify(pairs_path(), ':h'), 'p')
-  local tmp = pairs_path() .. '.tmp'
-  local f = io.open(tmp, 'w')
-  if f then f:write(vim.json.encode(map)); f:close(); os.rename(tmp, pairs_path()) end
+  util.write_json(pairs_path(), map)
 end
 
 -- Codex's id for one of ours (or the id itself: it may be Codex's already).

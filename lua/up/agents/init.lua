@@ -33,6 +33,7 @@
 -- Claude Code chooses neither: we pick its session id (`--session-id`) and its
 -- hooks POST to /hook with that id inside, so it needs no normalize().
 
+local util = require('up.util')
 local M = { order = {}, by_name = {} }
 M.DEFAULT = 'claude'
 
@@ -94,22 +95,12 @@ local function prefs_path() return vim.fn.stdpath('state') .. '/agents.json' end
 
 function M.prefs()
   if not prefs then
-    prefs = { ask = true }
-    local f = io.open(prefs_path(), 'r')
-    if f then
-      local ok, d = pcall(vim.json.decode, f:read('*a'))
-      f:close()
-      if ok and type(d) == 'table' then prefs = vim.tbl_extend('force', prefs, d) end
-    end
+    prefs = vim.tbl_extend('force', { ask = true }, util.read_json(prefs_path()) or {})
   end
   return prefs
 end
 
-local function save_prefs()
-  vim.fn.mkdir(vim.fn.fnamemodify(prefs_path(), ':h'), 'p')
-  local f = io.open(prefs_path(), 'w')
-  if f then f:write(vim.json.encode(M.prefs())); f:close() end
-end
+local function save_prefs() util.write_json(prefs_path(), M.prefs()) end
 
 -- The agent you opened last (sessions.new calls this).
 function M.remember(name)

@@ -63,17 +63,71 @@ function M.place(win, cfg)
   last_cfg[win] = key
 end
 
--- Set 'winhighlight' only when it changes (setting it redraws the window).
-local last_winhl = {}
+-- ---- floats -------------------------------------------------------------------
+--
+-- Open every float with M.float and color it with M.winhl, never with
+-- `style = 'minimal'` or 'winhighlight'. Both of those make Neovim create a
+-- highlight namespace per window that it never frees, and it walks the whole
+-- list on every redraw: after 5000 popups a redraw took 6x as long, until you
+-- restarted. Here windows with the same colors share one namespace.
+
+-- Neovim also colors every terminal window that way (StatusLineTerm, which is
+-- just StatusLine), and a float inherits it from the window it is opened over.
+vim.api.nvim_create_autocmd('TermOpen', { callback = function() vim.wo[0][0].winhighlight = '' end })
+
+local MINIMAL = { -- what style = 'minimal' turns off
+  number = false, relativenumber = false, cursorline = false, cursorcolumn = false, spell = false, list = false,
+  foldcolumn = '0', signcolumn = 'auto', colorcolumn = '', statuscolumn = '', fillchars = 'eob: ', winhighlight = '',
+}
+local app_wide = {} -- floats that come along to whichever window you look at
+-- Like nvim_open_win(buf, enter, cfg), for a bare window. It belongs to the
+-- whole app, not to the window (tab page) it was opened in: see M.follow.
+function M.float(buf, enter, cfg)
+  local win = vim.api.nvim_open_win(buf, enter, cfg)
+  if not enter then app_wide[win] = true end -- a menu has the keyboard: it stays where it is
+  local wo = vim.wo[win][0]
+  for opt, value in pairs(MINIMAL) do
+    if wo[opt] ~= value then wo[opt] = value end
+  end
+  return win
+end
+
+-- You flipped to another window: bring what is on screen along. It is the same
+-- float, so an animation carries on mid-frame and never notices.
+function M.follow()
+  local here = vim.api.nvim_get_current_tabpage()
+  local wins = vim.tbl_keys(app_wide)
+  table.sort(wins) -- oldest first: floats of one zindex stay in the order they were stacked
+  for _, win in ipairs(wins) do
+    if not vim.api.nvim_win_is_valid(win) then
+      app_wide[win] = nil
+    elseif vim.api.nvim_win_get_tabpage(win) ~= here then
+      local cfg = vim.api.nvim_win_get_config(win)
+      -- `win` names the tab page; row and col have to come with it
+      pcall(vim.api.nvim_win_set_config, win, { relative = 'editor', win = vim.api.nvim_get_current_win(), row = cfg.row, col = cfg.col })
+    end
+  end
+end
+
+-- Color a window: 'Group:UpGroup,Group2:UpGroup2', as in 'winhighlight'
+-- (floats: NormalFloat, not Normal). Does nothing when it has them already,
+-- since setting them redraws the window.
+local color_ns, last_winhl = {}, {}
 function M.winhl(win, value)
   if last_winhl[win] == value then return end
-  vim.wo[win].winhighlight = value
+  local ns = color_ns[value]
+  if not ns then
+    ns = vim.api.nvim_create_namespace('up.colors:' .. value)
+    for from, to in value:gmatch('([^:,]+):([^:,]+)') do vim.api.nvim_set_hl(ns, from, { link = to }) end
+    color_ns[value] = ns
+  end
+  vim.api.nvim_win_set_hl_ns(win, ns)
   last_winhl[win] = value
 end
 
 vim.api.nvim_create_autocmd('WinClosed', { callback = function(a)
   local w = tonumber(a.match)
-  if w then last_cfg[w], last_winhl[w] = nil, nil end
+  if w then last_cfg[w], last_winhl[w], app_wide[w] = nil, nil, nil end
 end })
 
 return M

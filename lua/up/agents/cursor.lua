@@ -43,6 +43,7 @@
 -- not seen in a Neovim terminal) is read by M.osc(), for whoever wires
 -- TermRequest up.
 
+local util = require('up.util')
 local uv = vim.uv
 local M = { name = 'cursor', label = 'Cursor', bin = 'cursor-agent' }
 
@@ -75,16 +76,6 @@ end
 -- If ULTRAPROMPT runs inside a Cursor agent's shell, its markers shouldn't
 -- leak into our sessions.
 M.INHERITED = { 'CURSOR_CONVERSATION_ID', 'CURSOR_REQUEST_ID', 'CURSOR_AGENT_PERSIST_SESSION', 'CURSOR_TRANSCRIPT_PATH' }
-
--- ---- version --------------------------------------------------------------------
-
--- Installed version, e.g. '2026.12.15' (nil: not known yet, false: couldn't tell).
-M._version = nil
-function M.probe()
-  pcall(vim.system, { M.bin, '--version' }, { text = true }, function(r)
-    M._version = r and r.stdout and r.stdout:match('(%d+%.%d+%.%d+)') or false
-  end)
-end
 
 -- ---- launching ---------------------------------------------------------------------
 
@@ -132,18 +123,9 @@ function store.transcript(id, cwd)
   return string.format('%s/projects/%s/agent-transcripts/%s/%s.jsonl', store.data_dir(), store.slug(real), id, id)
 end
 
-local function decode(text)
-  local ok, d = pcall(vim.json.decode, text, { luanil = { object = true, array = true } })
-  return ok and type(d) == 'table' and d or nil
-end
+local decode = util.decode
 
-local function read_file(path)
-  local f = io.open(path, 'r')
-  if not f then return nil end
-  local text = f:read('*a')
-  f:close()
-  return text
-end
+local read_file = util.read_file
 
 -- What you typed, from a transcript line's text: Cursor wraps it in
 -- <user_query> tags; other bracketed blocks are context it added.
@@ -324,20 +306,79 @@ local function read_new(w, sid, quiet)
   elseif m == w.msgs then w.ends = math.max(w.ends, k) end
 end
 
+-- The last lines with something on them: early in a chat Cursor draws at the
+-- top of the terminal and everything below is blank.
+M.SCREEN_LINES = 25
+local function bottom_of(buf)
+  local n = vim.api.nvim_buf_line_count(buf)
+  local lines = vim.api.nvim_buf_get_lines(buf, math.max(0, n - 200), n, false)
+  while #lines > 0 and not lines[#lines]:find('%S') do lines[#lines] = nil end
+  return vim.list_slice(lines, math.max(1, #lines - M.SCREEN_LINES + 1))
+end
+
+local function shows(lines, text)
+  for _, l in ipairs(lines) do if l:find(text, 1, true) then return true end end
+  return false
+end
+
+-- /new-chat moves the same process to another chat, with a transcript of its
+-- own, and no hook says so: the next turn's hooks even still name the old one.
+-- What tells is the input box, back to its empty-chat text. From then on the
+-- first new transcript in this project is ours, unless another session here
+-- is on it. (Only after that sign: a Cursor you run elsewhere in the same
+-- folder makes transcripts too, and those are none of our business.)
+M.BOX = { new = 'Plan, search, build anything', talking = 'Add a follow-up' }
+local function chat_of(path) return path:match('([^/]+)%.jsonl$') end
+local function chats_beside(path)
+  local dir, out = vim.fs.dirname(vim.fs.dirname(path)), {}
+  for id, kind in vim.fs.dir(dir) do
+    if kind == 'directory' then out[id] = dir .. '/' .. id .. '/' .. id .. '.jsonl' end
+  end
+  return out
+end
+
+local function to_chat(sid, w, path)
+  local left = w.left or {}
+  left[chat_of(w.path)] = true
+  -- nothing of it was reported yet: count from the top
+  M.watch({ id = sid, cwd = w.cwd }, path, { msgs = 0, ends = 0, seen = w.seen, left = left })
+  require('up.telemetry').on_conversation(sid, chat_of(path))
+end
+
+local function watch_for_new_chat(w, sid, lines)
+  if shows(lines, M.BOX.talking) then w.talked = true end
+  if w.talked and shows(lines, M.BOX.new) then
+    w.talked, w.before = false, chats_beside(w.path)
+  end
+  if not w.before then return end
+  local taken, found = {}, {}
+  for _, other in pairs(M._watch) do taken[other.path] = true end
+  for id, path in pairs(chats_beside(w.path)) do
+    if not w.before[id] and not taken[path] and uv.fs_stat(path) then found[#found + 1] = path end
+  end
+  if #found == 1 then to_chat(sid, w, found[1]) end
+end
+
 -- An approval question at the bottom of the session's terminal: it waits for
 -- you. Reported once per question, for the tool call that asked.
-M.SCREEN_LINES = 25
 local function read_screen(w, sid, s)
   local buf = s and s.buf
   if not buf or not vim.api.nvim_buf_is_valid(buf) then return end
-  local n = vim.api.nvim_buf_line_count(buf)
-  local asking = M.asking(vim.api.nvim_buf_get_lines(buf, math.max(0, n - M.SCREEN_LINES), n, false))
+  local lines = bottom_of(buf)
+  watch_for_new_chat(w, sid, lines)
+  local asking = M.asking(lines)
   if asking and not w.asking then
     local open = M._open[sid] or {}
     local call = open[#open] or {}
     emit(sid, 'PermissionRequest', { tool_name = call.tool_name, tool_input = call.tool_input, tool_use_id = call.tool_use_id }, 'screen')
   end
-  w.asking = asking
+  -- gone for two looks in a row (one could be a half-drawn screen): you answered
+  if w.asking and not asking and not w.maybe_answered then
+    w.maybe_answered = true
+    return
+  end
+  if w.asking and not asking then emit(sid, 'PermissionAnswered', {}, 'screen') end
+  w.asking, w.maybe_answered = asking, false
 end
 
 -- The live session (nil: gone, or never showed up). Stops the watch then.
@@ -359,7 +400,7 @@ function M.watch(s, path, moved)
   path = path or store.transcript(s.id, s.cwd)
   local w = { path = path, cwd = s.cwd, offset = 0, at = 0, msgs = 0, ends = 0, t0 = uv.now(), timer = uv.new_timer() }
   if moved then
-    w.msgs, w.ends, w.seen = moved.msgs, moved.ends, moved.seen
+    w.msgs, w.ends, w.seen, w.left = moved.msgs, moved.ends, moved.seen, moved.left
   else
     read_new(w, s.id, true)
   end
@@ -433,12 +474,7 @@ local function claude_input(name, input)
   return out
 end
 
-local function lines_of(s)
-  local out = {}
-  if type(s) ~= 'string' or s == '' then return out end
-  for l in (s:sub(-1) == '\n' and s or s .. '\n'):gmatch('(.-)\n') do out[#out + 1] = l end
-  return out
-end
+local lines_of = util.lines_of
 
 -- afterFileEdit's edits ({old_string, new_string} per changed hunk) as a
 -- structuredPatch: the removed lines as '-', the added ones as '+'.
@@ -539,8 +575,11 @@ function M.normalize(p, req)
   local sid = headers['x-up-session'] or p.session_id or '?'
   -- most hooks name the transcript; trust that over our guess
   local w = M._watch[sid]
-  if w and type(p.transcript_path) == 'string' and p.transcript_path ~= w.path then
-    M.watch({ id = sid, cwd = w.cwd }, p.transcript_path, w)
+  -- (not a subagent's own, and not a chat this session already left)
+  local path = p.transcript_path
+  if w and type(path) == 'string' and path ~= w.path and chat_of(path) and not path:find('/subagents/', 1, true) then
+    if chat_of(path) == chat_of(w.path) then M.watch({ id = sid, cwd = w.cwd }, path, w)
+    elseif not (w.left and w.left[chat_of(path)]) then to_chat(sid, w, path) end
   end
   local fn = H[p.hook_event_name or headers['x-up-event']]
   return fn and fn(p, sid) or {}
@@ -553,15 +592,12 @@ end
 M.PROMPTS = {
   'Run this command?', 'Run this command outside the sandbox?', 'Delete this file?', 'Read this file?',
   'Allow this web fetch?', 'Allow this web search?',
+  'Tell the agent what to do instead', -- the box after you say no: still your turn
 }
 
 -- Is one of them in these (last few) screen lines?
 function M.asking(lines)
-  for _, l in ipairs(lines) do
-    for _, q in ipairs(M.PROMPTS) do
-      if l:find(q, 1, true) then return true end
-    end
-  end
+  for _, q in ipairs(M.PROMPTS) do if shows(lines, q) then return true end end
   return false
 end
 

@@ -15,6 +15,7 @@
 -- MAX_ACTIVE banners show at once if they don't overlap; the rest queue by
 -- importance (opts.tier). Banners stay out of the sidebar.
 
+local util = require('up.util')
 local font = require('up.font')
 local figlet = require('up.figlet')
 local anim = require('up.anim')
@@ -35,8 +36,7 @@ local TONES = {
 }
 local FIRE = { '#fff6c0', '#ffe14a', '#ffb000', '#ff6a00', '#ff2a00', '#a80f00', '#5a0500' }
 
-local function define_hl()
-  local set = function(n, o) api.nvim_set_hl(0, n, o) end
+util.highlights(function(set)
   for i, c in ipairs(M.RAINBOW) do
     set('UpBanner' .. i, { fg = c, bold = true })
     set('UpBannerBorder' .. i, { fg = c, bg = '#0a0a12', bold = true })
@@ -56,9 +56,7 @@ local function define_hl()
   for i, c in ipairs(FIRE) do set('UpBanFire' .. i, { fg = c, bg = '#0c0300', bold = true }) end
   set('UpBanFireBg', { bg = '#0c0300' })
   for i, c in ipairs(M.RAINBOW) do set('UpBanRain' .. i, { fg = c, bold = true }) end
-end
-define_hl()
-api.nvim_create_autocmd('ColorScheme', { callback = define_hl })
+end)
 
 -- ---- geometry -------------------------------------------------------------------------
 
@@ -152,9 +150,9 @@ local function open(rect, lines, o)
   o = o or {}
   local buf = api.nvim_create_buf(false, true)
   api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-  local win = api.nvim_open_win(buf, false, {
+  local win = anim.float(buf, false, {
     relative = 'editor', row = rect.row, col = rect.col, width = math.max(1, rect.w - (o.border and 2 or 0)),
-    height = math.max(1, rect.h - (o.border and 2 or 0)), style = 'minimal', border = o.border or 'none',
+    height = math.max(1, rect.h - (o.border and 2 or 0)), border = o.border or 'none',
     zindex = o.zindex or 250, focusable = false, noautocmd = true,
   })
   if o.hl then anim.winhl(win, o.hl) end
@@ -613,9 +611,9 @@ function M.toast(text, opts)
   local w = math.min(vim.o.columns - 6, vim.fn.strdisplaywidth(text) + 2)
   local buf = api.nvim_create_buf(false, true)
   api.nvim_buf_set_lines(buf, 0, -1, false, { ' ' .. text })
-  local win = api.nvim_open_win(buf, false, {
+  local win = anim.float(buf, false, {
     relative = 'editor', row = vim.o.lines - 6, col = vim.o.columns - w - 3, width = w, height = 1,
-    style = 'minimal', border = 'rounded', zindex = 260, focusable = false, noautocmd = true,
+    border = 'rounded', zindex = 260, focusable = false, noautocmd = true,
   })
   anim.winhl(win, 'NormalFloat:UpToast' .. kind .. ',FloatBorder:UpToast' .. kind)
   local t = { win = win, buf = buf, w = w, text = text, kind = kind }

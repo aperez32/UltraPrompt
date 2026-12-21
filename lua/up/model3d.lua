@@ -2,6 +2,8 @@
 -- (`--snap <azimuth> <altitude>` prints one frame, ~10ms). We drive the camera
 -- per frame, so any animation is just a function of time -> angles.
 
+local anim = require('up.anim')
+local util = require('up.util')
 local uv = vim.uv
 local api = vim.api
 local M = {}
@@ -35,23 +37,15 @@ end
 local function load_frames()
   if M.frames then return end
   M.frames, M.nframes = {}, 0
-  local f = io.open(cache_file(), 'r')
-  if not f then return end
-  local ok, d = pcall(vim.json.decode, f:read('*a'))
-  f:close()
-  if ok and type(d) == 'table' and d.v == stamp() and type(d.frames) == 'table' then
+  local d = util.read_json(cache_file())
+  if d and d.v == stamp() and type(d.frames) == 'table' then
     for k, v in pairs(d.frames) do M.frames[k] = v; M.nframes = M.nframes + 1 end
   end
 end
 function M.save_frames()
   if not dirty or not M.frames then return end
   dirty = false
-  vim.fn.mkdir(vim.fn.fnamemodify(cache_file(), ':h'), 'p')
-  local f = io.open(cache_file() .. '.tmp', 'w')
-  if not f then return end
-  f:write(vim.json.encode({ v = stamp(), frames = M.frames }))
-  f:close()
-  os.rename(cache_file() .. '.tmp', cache_file())
+  util.write_json(cache_file(), { v = stamp(), frames = M.frames })
 end
 vim.api.nvim_create_autocmd('VimLeavePre', { callback = function() pcall(M.save_frames) end })
 
@@ -106,12 +100,12 @@ end
 --         step (degrees: angles snap to it, so frames repeat and are cached) }
 function M.window(opts)
   local buf = api.nvim_create_buf(false, true)
-  local win = api.nvim_open_win(buf, false, {
+  local win = anim.float(buf, false, {
     relative = 'editor', row = opts.row or 1, col = opts.col or 1, width = opts.w, height = opts.win_h or opts.h,
-    style = 'minimal', border = opts.border or 'none', title = opts.title, title_pos = opts.title and 'center' or nil,
+    border = opts.border or 'none', title = opts.title, title_pos = opts.title and 'center' or nil,
     zindex = opts.zindex or 180, focusable = false, noautocmd = true,
   })
-  if opts.hl then vim.wo[win].winhighlight = opts.hl end
+  if opts.hl then anim.winhl(win, opts.hl) end
   local w = { buf = buf, win = win, frames = 0, busy = false }
   local t0 = uv.now()
   w.loop = require('up.anim').every(opts.ms or 66, function(frame)

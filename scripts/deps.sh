@@ -3,6 +3,7 @@
 #   - claudecode.nvim (coder, MIT): Claude Code's IDE protocol for Neovim
 #   - donut.c (Andy Sloane / a1k0n, 2006): the original donut-shaped C,
 #     extracted verbatim from https://www.a1k0n.net/2006/09/15/obfuscated-c-donut.html
+#   - our own sound player (programs/sfx.c), compiled
 #   - 3d-ascii-viewer (autopawn, MIT): renders OBJ models as donut-style ASCII
 #     (plus programs/3d-ascii-viewer-light.patch: settable light direction)
 #   - Kenney Space Kit (CC0): the wingman's ship
@@ -30,6 +31,11 @@ sys.stdout.write(code)' > "$DEPS/donut/donut.c"
 fi
 if [ ! -x "$DEPS/donut/donut" ] || [ "$DIR/programs/donut-pace.h" -nt "$DEPS/donut/donut" ]; then
   cc -std=gnu89 -w -O2 -include "$DIR/programs/donut-pace.h" -o "$DEPS/donut/donut" "$DEPS/donut/donut.c" -lm
+fi
+
+if [ "$(uname)" = Darwin ] && { [ ! -x "$DEPS/sfx/sfx" ] || [ "$DIR/programs/sfx.c" -nt "$DEPS/sfx/sfx" ]; }; then
+  mkdir -p "$DEPS/sfx"
+  cc -std=c11 -O2 -o "$DEPS/sfx/sfx" "$DIR/programs/sfx.c" -framework AudioToolbox
 fi
 
 [ -d "$DEPS/3d-ascii-viewer" ] || git clone -q --depth 1 https://github.com/autopawn/3d-ascii-viewer "$DEPS/3d-ascii-viewer"

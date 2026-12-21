@@ -376,6 +376,68 @@ T.test('cursor: the store lists, finds and reads chats', function()
   T.eq(st.slug('/Users/me/my_app.v2/'), 'Users-me-my-app-v2', 'project slug')
 end)
 
+-- a session whose terminal shows these lines at the top and nothing below,
+-- as Cursor draws early in a chat
+local function on_screen(sid, lines)
+  local s = require('up.sessions').by_id[sid]
+  s.buf = s.buf or vim.api.nvim_create_buf(false, true)
+  vim.api.nvim_buf_set_lines(s.buf, 0, -1, false, vim.list_extend(vim.deepcopy(lines), vim.fn['repeat']({ '' }, 45)))
+end
+
+T.test('cursor: an approval near the top of a tall, still empty terminal is seen', function()
+  local sid = require('up.sessions').uuid()
+  local proj = tmp .. '/proj'
+  local rec = stats.session(sid)
+  live_session(sid, proj)
+  cursor.watch({ id = sid, cwd = proj })
+  hook('preToolUse', sid, payload('preToolUse', sid, { tool_name = 'Shell', tool_input = { command = 'cat a.txt' }, tool_use_id = 's1' }))
+  T.wait(3000, function() return rec.state == 'busy' end, 'busy')
+  on_screen(sid, { '  $ cat a.txt', ' Run this command?', ' Not in allowlist: cat', '  → Run (once) (y)' })
+  T.wait(3000, function() return rec.state == 'waiting' end, 'NEEDS YOU')
+  T.eq(rec.waiting_for, 'Bash', 'what it waits for')
+  on_screen(sid, { '  $ cat a.txt', '  → Tell the agent what to do instead (Enter to send, empty to skip, Esc to cancel)' })
+  T.sleep(1400)
+  T.eq(rec.state, 'waiting', 'said no: it still waits for what to do instead')
+  on_screen(sid, { '  $ cat a.txt 3s' }) -- approved, and still running
+  T.wait(3000, function() return rec.state == 'busy' end, 'working again before the command ends')
+  T.eq(rec.b.perm_asks, 1, 'one question')
+  gone(sid)
+end)
+
+T.test('cursor: /new-chat is followed to its own transcript, and only that one', function()
+  local sid, new = require('up.sessions').uuid(), require('up.sessions').uuid()
+  local proj = tmp .. '/newchat'
+  vim.fn.mkdir(proj, 'p')
+  local rec = stats.session(sid)
+  live_session(sid, proj)
+  local old = cursor.store.transcript(sid, proj)
+  cursor.watch({ id = sid, cwd = proj })
+  on_screen(sid, { '  → Plan, search, build anything' })
+  T.sleep(700)
+  on_screen(sid, { ' hello', '  → Add a follow-up' })
+  write(old, user_line('hello') .. turn_ended('success'))
+  T.wait(3000, function() return rec.state == 'done' end, 'first chat')
+  -- a Cursor the user runs elsewhere in this folder: not ours, never read
+  write(cursor.store.transcript(require('up.sessions').uuid(), proj), user_line('private'))
+  T.sleep(1200)
+  T.eq(cursor._watch[sid].path, old, 'still on our own chat')
+  T.eq(rec.b.prompts, 1, 'the other chat is not counted')
+  on_screen(sid, { '  → Plan, search, build anything' }) -- /new-chat
+  T.sleep(1200)
+  on_screen(sid, { ' again', '  → Add a follow-up' })
+  write(cursor.store.transcript(new, proj), user_line('again'))
+  T.wait(3000, function() return rec.b.prompts == 2 end, 'the new chat')
+  T.eq(cursor._watch[sid].path, cursor.store.transcript(new, proj), 'watching the new transcript')
+  T.eq(require('up.sessions').by_id[sid].native, new, 'the card remembers it for later')
+  -- the first hooks after it still name the old chat; a subagent names its own
+  local function read(id, path) hook('preToolUse', sid, payload('preToolUse', id, { tool_name = 'Read', tool_input = { file_path = proj .. '/a' }, tool_use_id = 'n' .. id, transcript_path = path })) end
+  read(sid, old)
+  read('sub', vim.fs.dirname(cursor.store.transcript(new, proj)) .. '/subagents/sub.jsonl')
+  T.sleep(300)
+  T.eq(cursor._watch[sid].path, cursor.store.transcript(new, proj), 'stays on the new chat')
+  gone(sid)
+end)
+
 T.test('cursor: approval prompts on screen and its desktop notifications', function()
   assert(cursor.asking({ 'some output', '  Run this command?', '  > Run (once)' }), 'approval on screen')
   assert(not cursor.asking({ 'Run this later', 'done' }), 'nothing asked')

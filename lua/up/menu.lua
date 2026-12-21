@@ -10,19 +10,18 @@
 -- opts are vim.ui.select's (prompt, format_item) plus row: the screen row to
 -- open at (default: centered).
 
+local anim = require('up.anim')
+local util = require('up.util')
 local api = vim.api
 local M = {}
 
-local function define_hl()
-  local set = function(n, o) api.nvim_set_hl(0, n, o) end
+util.highlights(function(set)
   set('UpMenu', { fg = '#d8e2ee', bg = '#10151c' })
   set('UpMenuBorder', { fg = '#22d3d0', bg = '#10151c' })
   set('UpMenuTitle', { fg = '#000000', bg = '#ffb000', bold = true })
   set('UpMenuSel', { fg = '#000000', bg = '#22d3d0', bold = true })
   set('UpMenuNum', { fg = '#5b6676', bg = '#10151c' })
-end
-define_hl()
-api.nvim_create_autocmd('ColorScheme', { callback = define_hl })
+end)
 
 local ns = api.nvim_create_namespace('up_menu')
 
@@ -52,11 +51,11 @@ function M.select(items, opts, on_choice)
   for i = 1, #lines do
     if i <= 9 then api.nvim_buf_set_extmark(buf, ns, i - 1, 1, { end_col = 2, hl_group = 'UpMenuNum' }) end
   end
-  local win = api.nvim_open_win(buf, true, {
+  local win = anim.float(buf, true, {
     relative = 'editor', row = row, col = math.floor((vim.o.columns - w) / 2), width = w, height = h,
-    style = 'minimal', border = 'rounded', title = ' ' .. prompt .. ' ', title_pos = 'center', zindex = 250,
+    border = 'rounded', title = ' ' .. prompt .. ' ', title_pos = 'center', zindex = 250,
   })
-  vim.wo[win].winhighlight = 'Normal:UpMenu,FloatBorder:UpMenuBorder,FloatTitle:UpMenuTitle,CursorLine:UpMenuSel'
+  anim.winhl(win, 'NormalFloat:UpMenu,FloatBorder:UpMenuBorder,FloatTitle:UpMenuTitle,CursorLine:UpMenuSel')
   vim.wo[win].cursorline = true
   vim.cmd.stopinsert()
 

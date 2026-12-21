@@ -113,8 +113,8 @@ every window; Alt-c and a restart bring every window back.
 
 ## Demos
 
-Two demos, free (fake agents from `tools/fake_agent.lua`: scripted
-transcripts, no model), each about a minute. The fake agents report the same
+Two demos and a tour, free (fake agents from `tools/fake_agent.lua`: scripted
+transcripts, no model): the demos take about a minute each. The fake agents report the same
 hooks, OpenTelemetry and status line a real Claude Code session does, through
 the real pipeline, so everything on screen is the real thing reacting.
 
@@ -136,6 +136,20 @@ the real pipeline, so everything on screen is the real thing reacting.
   fake "WIN!", TRIPLE KILL, DAEMON's verdict, the psychic reading how you
   prompted (it quotes your laziest prompts back) and a NEW HIGH SCORE.
   `:UpPsychic` during a demo waits its turn on the demo's stage.
+
+- **The feature tour** (`bin/ultraprompt --tour`, `:UpTour`, about three
+  minutes): every feature once, in order, with a checklist in the top right
+  corner. Each step is ticked only when its effect really showed up on
+  screen or its rule really fired: the ten banner styles, toasts, flashes,
+  juice, every slot outcome, sound, all the characters, the donut and a 3D
+  face, then fake agents for cards, NEEDS YOU, RED TO GREEN, subagents,
+  context and spend milestones, how you prompt, shipping and wrecking,
+  Ctrl-C, XP, achievements, the prophecy, TRIPLE KILL, the combo, the
+  hottest number, the dashboard, switching fast, and a second window (effects
+  following you, EMPIRE, BREAKING NEWS, CROSSOVER, the window picker). A
+  failed step says why on the list. `:UpTour close` puts the list away. The
+  test suite runs the same tour and fails if any step does; add a feature
+  to the tour in `M.plan` (`lua/up/tour.lua`).
 
 Afterwards the fake agents stay up: type anything into them for more.
 `--demo`/`--demo2` keep their own history; `:UpDemo` inside the app doesn't

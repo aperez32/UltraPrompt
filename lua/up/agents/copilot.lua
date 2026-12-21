@@ -27,6 +27,7 @@
 --     ones, so it says nothing about waiting. The Notification with
 --     notification_type 'permission_prompt' is the "needs you" signal.
 
+local util = require('up.util')
 local uv = vim.uv
 local M = { name = 'copilot', label = 'Copilot CLI', bin = 'copilot' }
 
@@ -50,16 +51,6 @@ function M.hook_file()
     hooks[ev] = { { type = 'command', bash = shim('copilot', ev), timeoutSec = 5 } }
   end
   return { version = 1, hooks = hooks }
-end
-
--- ---- version --------------------------------------------------------------------
-
--- Installed version, probed in the background (nil: not known yet, false: couldn't tell).
-M._version = nil
-function M.probe()
-  pcall(vim.system, { M.bin, '--version' }, { text = true }, function(r)
-    M._version = r and r.stdout and r.stdout:match('(%d+%.%d+%.%d+)') or false
-  end)
 end
 
 -- ---- launching ---------------------------------------------------------------------
@@ -91,12 +82,7 @@ M.TOOLS = {
   update_todo = 'TodoWrite', task = 'Task',
 }
 
-local function lines_of(text)
-  local out = {}
-  if type(text) ~= 'string' or text == '' then return out end
-  for l in (text:sub(-1) == '\n' and text or text .. '\n'):gmatch('(.-)\n') do out[#out + 1] = l end
-  return out
-end
+local lines_of = util.lines_of
 
 local function abs(path, cwd)
   if type(path) ~= 'string' or path == '' or path:sub(1, 1) == '/' or not cwd then return path end
@@ -279,8 +265,8 @@ local function first_prompt(path)
     n = n + 1
     if n > 200 then break end
     if line:find('"type":"user.message"', 1, true) then
-      local ok, d = pcall(vim.json.decode, line, { luanil = { object = true, array = true } })
-      local t = ok and type(d) == 'table' and type(d.data) == 'table' and d.data.content
+      local d = util.decode(line)
+      local t = d and type(d.data) == 'table' and d.data.content
       if type(t) == 'string' and vim.trim(t) ~= '' then first = vim.trim(t:gsub('%s+', ' ')); break end
     end
   end

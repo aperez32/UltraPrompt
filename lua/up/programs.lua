@@ -12,9 +12,9 @@ function M.open(cmd, opts)
   local row, col = opts.row, opts.col
   if not row then row, col = anim.center(w + 2, h + 2) end
   local buf = api.nvim_create_buf(false, true)
-  local win = api.nvim_open_win(buf, false, {
+  local win = anim.float(buf, false, {
     relative = 'editor', row = row, col = col, width = w, height = h,
-    style = 'minimal', border = 'rounded', title = opts.title, title_pos = opts.title and 'center' or nil,
+    border = 'rounded', title = opts.title, title_pos = opts.title and 'center' or nil,
     zindex = opts.zindex or 150, focusable = false, noautocmd = true,
   })
   local p = { buf = buf, win = win }

@@ -27,11 +27,11 @@ function M.roll(opts)
   -- comm window: bottom left, like a radio call
   local cbuf = api.nvim_create_buf(false, true)
   api.nvim_buf_set_lines(cbuf, 0, -1, false, { ' ▶ WINGMAN: ' .. line .. ' ' })
-  local cwin = api.nvim_open_win(cbuf, false, {
+  local cwin = anim.float(cbuf, false, {
     relative = 'editor', row = vim.o.lines - 5, col = 2, width = #line + 15, height = 1,
-    style = 'minimal', border = 'rounded', zindex = 230, focusable = false, noautocmd = true,
+    border = 'rounded', zindex = 230, focusable = false, noautocmd = true,
   })
-  vim.wo[cwin].winhighlight = 'NormalFloat:UpWingComm,FloatBorder:UpWingComm'
+  anim.winhl(cwin, 'NormalFloat:UpWingComm,FloatBorder:UpWingComm')
   -- one voice at a time: when DAEMON or the psychic is talking, the wingman
   -- still flies by and shows the comm line, but keeps radio silence
   local talking = require('up.head').is_open() or require('up.psychic').is_open() or require('up.galaxy').is_open()

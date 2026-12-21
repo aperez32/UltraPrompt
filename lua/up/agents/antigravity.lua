@@ -34,8 +34,12 @@
 -- PreToolUse fires before agy asks to approve a command, and the status line
 -- then says agent_state = tool_use with tool_confirmation_pending = true; a
 -- failed command is a PostToolUse whose result says "exited with code N" (its
--- error field stays empty); the status line carries no cost.
+-- error field stays empty); the status line carries no cost; Esc or Ctrl-C (and
+-- a denied approval) fire no Stop: the status line just goes idle, where a
+-- normal turn's Stop comes about 0.3s before that; /clear changes the
+-- conversation id, and SessionStart follows with the next prompt.
 
+local util = require('up.util')
 local uv = vim.uv
 local M = { name = 'antigravity', label = 'Antigravity', bin = 'agy' }
 
@@ -48,15 +52,6 @@ local TOOL_EVENTS = { PreToolUse = true, PostToolUse = true }
 -- ULTRAPROMPT was started from one, don't hand them to ours.
 M.INHERITED = { 'ANTIGRAVITY_CONVERSATION_ID' }
 
--- ---- version --------------------------------------------------------------------
-
-M._version = nil
-function M.probe()
-  pcall(vim.system, { M.bin, '--version' }, { text = true }, function(r)
-    M._version = r and r.stdout and r.stdout:match('(%d+%.%d+%.%d+)') or false
-  end)
-end
-
 -- ---- where things live --------------------------------------------------------------
 
 -- agy's data dir (sessions, settings.json). UP_ANTIGRAVITY_HOME: tests.
@@ -68,28 +63,7 @@ end
 function M.dir() return vim.fn.stdpath('state') .. '/agents/antigravity' end
 function M.hook_dir() return M.dir() .. '/workspace' end
 
-local function decode(s)
-  local ok, d = pcall(vim.json.decode, s, { luanil = { object = true, array = true } })
-  return ok and d or nil
-end
-
-local function read_file(path)
-  local f = io.open(path, 'r')
-  if not f then return nil end
-  local s = f:read('*a')
-  f:close()
-  return s
-end
-
-local function write_file(path, s)
-  vim.fn.mkdir(vim.fn.fnamemodify(path, ':h'), 'p')
-  local tmp = path .. '.tmp'
-  local f = io.open(tmp, 'w')
-  if not f then return false end
-  f:write(s)
-  f:close()
-  return os.rename(tmp, path)
-end
+local decode, read_file, write_file = util.decode, util.read_file, util.write_file
 
 -- ---- launching ------------------------------------------------------------------------
 
@@ -217,12 +191,7 @@ local function tool_name(name)
   return M.TOOLS[name] or name or '?'
 end
 
-local function lines_of(s)
-  local out = {}
-  if type(s) ~= 'string' or s == '' then return out end
-  for l in (s:sub(-1) == '\n' and s or s .. '\n'):gmatch('([^\n]*)\n') do out[#out + 1] = l end
-  return out
-end
+local lines_of = util.lines_of
 
 -- tool_response shaped like Claude's, for diff counting (up.telemetry.diff_size).
 local function tool_response(name, args, result)
@@ -258,12 +227,30 @@ M.hooks_seen = false
 local function turn_start(st, prompt)
   if st.turn then return {} end
   st.turn = true
+  st.n = (st.n or 0) + 1 -- which turn this is, for idle_check
+  st.agent_state = nil
   return { { kind = 'UserPromptSubmit', raw = { prompt = prompt } } }
 end
 
 local function turn_end(st, kind, raw)
   st.turn, st.confirm, st.review = false, false, false
   return { { kind = kind, raw = raw or {} } }
+end
+
+-- agy went idle with the turn still open: you stopped it (no hook says so).
+-- A normal turn's Stop may still be on its way, so wait a moment first.
+M.IDLE_GRACE = 1200
+local function idle_check(st, sid)
+  if st.checking == st.n then return end
+  st.checking = st.n
+  local n = st.n
+  vim.defer_fn(function()
+    if st.checking == n then st.checking = nil end
+    if not (st.turn and st.n == n and st.agent_state == 'idle') then return end
+    for _, e in ipairs(turn_end(st, 'Interrupt')) do
+      require('up.events').emit({ src = 'hook', sid = sid, agent = M.name, kind = e.kind, raw = e.raw, d = {} })
+    end
+  end, M.IDLE_GRACE)
 end
 
 local function from_tool(p, st)
@@ -298,7 +285,8 @@ end
 -- Status line JSON: context, model, and waiting on you. It also drives
 -- turns while no hook has arrived.
 local WORKING = { working = true, tool_use = true }
-local function from_status(p, st)
+local function from_status(p, st, sid)
+  st.agent_state = p.agent_state
   local out = { {
     kind = 'StatusLine', src = 'status',
     d = { context_window = p.context_window, model = p.model, cost = p.cost, agent_state = p.agent_state, conversation_id = p.conversation_id },
@@ -308,11 +296,15 @@ local function from_status(p, st)
     if WORKING[p.agent_state] then add(turn_start(st))
     elseif p.agent_state == 'idle' and st.turn then add(turn_end(st, 'Stop'))
     elseif p.agent_state == 'error' and st.turn then add(turn_end(st, 'StopFailure', { error = 'error' })) end
+  elseif p.agent_state == 'idle' and st.turn then
+    idle_check(st, sid)
   end
   if p.tool_confirmation_pending and not st.confirm then
     st.confirm = true
     add({ { kind = 'PermissionRequest', raw = { tool_name = st.tool } } })
   elseif not p.tool_confirmation_pending then
+    -- approved: it works on, maybe for minutes (denied: it goes idle instead)
+    if st.confirm and WORKING[p.agent_state] then add({ { kind = 'PermissionAnswered', raw = {} } }) end
     st.confirm = false
   end
   -- an artifact (e.g. a plan) waits for your review
@@ -333,7 +325,7 @@ function M.normalize(p, req)
   local st = state(sid)
   if kind == 'StatusLine' then
     M.remember(sid, p.conversation_id)
-    return from_status(p, st)
+    return from_status(p, st, sid)
   end
   M.hooks_seen = true
   -- a subagent's hooks carry the top-level conversation as rootConversationId
@@ -342,7 +334,11 @@ function M.normalize(p, req)
   if TOOL_EVENTS[kind] then return from_tool(p, st) end
   if kind == 'SessionStart' then return { { kind = sub and 'SubagentStart' or 'SessionStart', raw = { model = p.modelName } } } end
   if sub then return kind == 'Stop' and { { kind = 'SubagentStop', raw = {} } } or {} end
-  if kind == 'PreInvocation' then return turn_start(st, p.lastUserInput) end
+  if kind == 'PreInvocation' then
+    -- a new prompt right after you stopped the last one: close that turn first
+    local out = p.invocationNum == 0 and st.turn and st.agent_state == 'idle' and turn_end(st, 'Interrupt') or {}
+    return vim.list_extend(out, turn_start(st, p.lastUserInput))
+  end
   if kind == 'Stop' then return from_stop(p, st) end
   return {}
 end

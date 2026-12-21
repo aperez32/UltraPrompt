@@ -5,6 +5,8 @@
 --     alerts, a permission ask DAEMON makes you approve, red -> green, the
 --     donut, the psychic moving your sessions with its mind, slot near miss +
 --     jackpot, wingman, KILL STREAK, a prophecy fulfilled, dashboard
+--   the feature tour (:UpTour, `bin/ultraprompt --tour`) is up.tour: every
+--     feature once, each checked off as it happens
 --   demo 2, chaos mode (:UpDemo 2, `bin/ultraprompt --demo2`): a combo
 --     chained to x13 (wingman, coins, strobe), a release shipped (FIRST TRY,
 --     FLAWLESS, COMMITTED, SHIPPED, PR OPENED), a build wrecked (TILT, rm -rf,
@@ -255,6 +257,8 @@ local function start(opts)
   end
   return r
 end
+-- the same setup for the feature tour (up.tour)
+M.begin = start
 
 -- Demo 1, the workday.
 function M.run(opts)
@@ -493,5 +497,8 @@ function M.stop()
 end
 
 function M.running() return run end
+-- a demo is running and the rules that would cut into it stay out (the tour
+-- lets the across-window ones in for its window steps)
+function M.scripted() return run ~= nil and not run.live_rules end
 
 return M

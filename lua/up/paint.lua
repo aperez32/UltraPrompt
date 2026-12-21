@@ -46,35 +46,47 @@ api.nvim_set_decoration_provider(ns, {
   end,
 })
 
--- group by row, with one string per row to tell which rows changed
-local function by_row(list, sigs)
+local function by_row(list)
   local rows = {}
   for _, x in ipairs(list or {}) do
     local r = rows[x[1]]
-    if not r then r = {}; rows[x[1]] = r end
-    r[#r + 1] = x
-  end
-  for row, xs in pairs(rows) do
-    local parts = {}
-    for i, x in ipairs(xs) do parts[i] = table.concat(x, ',', 2) end
-    sigs[row] = (sigs[row] or '') .. table.concat(parts, ';') .. '|'
+    if r then r[#r + 1] = x else rows[x[1]] = { x } end
   end
   return rows
 end
 
--- Redraw only the rows whose decorations changed: one range per frame
--- (from the first changed row to the last; each call has a fixed cost).
-local function redraw_rows(buf, old, new)
-  local lo, hi
-  for r, sg in pairs(new) do
-    if old[r] ~= sg then lo, hi = math.min(lo or r, r), math.max(hi or r, r) end
+-- do two rows have the same spans?
+local function same(a, b)
+  if not a or not b or #a ~= #b then return false end
+  for i = 1, #a do
+    local x, y = a[i], b[i]
+    if x[2] ~= y[2] or x[3] ~= y[3] or x[4] ~= y[4] or x[5] ~= y[5] then return false end
   end
-  for r in pairs(old) do
-    if new[r] == nil then lo, hi = math.min(lo or r, r), math.max(hi or r, r) end
-  end
-  if lo then api.nvim__redraw({ buf = buf, range = { lo, hi + 1 } }) end
+  return true
 end
 
+-- Redraw only the rows whose decorations changed: one range per frame
+-- (from the first changed row to the last; each call has a fixed cost).
+local function redraw_changed(buf, old, new)
+  local lo, hi
+  local function scan(was, is)
+    for r, xs in pairs(is) do
+      if not same(was[r], xs) then lo, hi = math.min(lo or r, r), math.max(hi or r, r) end
+    end
+    for r in pairs(was) do
+      if not is[r] then lo, hi = math.min(lo or r, r), math.max(hi or r, r) end
+    end
+  end
+  scan(old.rows, new.rows)
+  scan(old.vrows, new.vrows)
+  -- flush = false: mark the rows and let everything painted in this tick share
+  -- one screen update (by default each call updates the screen right away)
+  if lo then api.nvim__redraw({ buf = buf, range = { lo, hi + 1 }, flush = false }) end
+end
+
+local NONE = { rows = {}, vrows = {} }
+
+-- The lists belong to paint from here on: pass new ones for the next frame.
 function M.set(buf, hls, virt)
   if not api.nvim_buf_is_valid(buf) then bufs[buf] = nil; return end
   local old = bufs[buf]
@@ -82,11 +94,10 @@ function M.set(buf, hls, virt)
     -- forget the buffer when it goes away
     api.nvim_buf_attach(buf, false, { on_detach = function() bufs[buf] = nil end })
   end
-  local sigs = {}
-  local b = { rows = by_row(hls, sigs), vrows = by_row(virt, sigs), hls = hls or {}, virt = virt or {}, sigs = sigs }
+  local b = { rows = by_row(hls), vrows = by_row(virt), hls = hls or {}, virt = virt or {} }
   bufs[buf] = b
   -- the text may not have changed: have the changed rows drawn again
-  redraw_rows(buf, old and old.sigs or {}, sigs)
+  redraw_changed(buf, old or NONE, b)
 end
 
 function M.get(buf)
@@ -99,7 +110,7 @@ function M.clear(buf)
   if bufs[buf] then
     local old = bufs[buf]
     bufs[buf] = nil
-    if api.nvim_buf_is_valid(buf) then redraw_rows(buf, old.sigs, {}) end
+    if api.nvim_buf_is_valid(buf) then redraw_changed(buf, old, NONE) end
   end
 end
 

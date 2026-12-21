@@ -54,7 +54,22 @@ jobs:
           mkdir -p /tmp/check && tar -xzf dist/ultraprompt-darwin-*.tar.gz -C /tmp/check
           /tmp/check/ultraprompt/bin/ultraprompt --version
           /tmp/check/ultraprompt/bin/ultraprompt doctor --no-keys
-          UP_ONLY="fake agent,menu:,doctor:" UP_TEST_APP=ultraprompt-ci /tmp/check/ultraprompt/tests/run features
+
+      # every free suite, from the package itself: a red test means no release
+      - name: Test the package
+        run: |
+          cd /tmp/check/ultraprompt
+          SUITES="features agent_copilot agent_codex agent_cursor agent_antigravity"
+          for s in $SUITES; do
+            ( UP_TEST_APP="ultraprompt-ci-$s" tests/run "$s" > "/tmp/$s.log" 2>&1; echo $? > "/tmp/$s.code" ) &
+          done
+          wait
+          bad=0
+          for s in $SUITES; do
+            echo "== $s: $(tail -1 "/tmp/$s.log")"
+            [ "$(cat "/tmp/$s.code")" = 0 ] || { bad=1; cat "/tmp/$s.log"; }
+          done
+          exit $bad
 
       - uses: actions/upload-artifact@v4
         with:
