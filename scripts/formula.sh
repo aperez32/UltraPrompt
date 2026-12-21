@@ -17,7 +17,6 @@ cat <<EOF
 class Ultraprompt < Formula
   desc "Run coding agents side by side in a terminal arcade"
   homepage "https://github.com/aperez32/UltraPrompt"
-  version "${V#v}"
   license "MIT"
 
   on_arm do

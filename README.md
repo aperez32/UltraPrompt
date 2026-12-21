@@ -12,6 +12,8 @@ curl -fsSL https://raw.githubusercontent.com/aperez32/UltraPrompt/master/install
 ultraprompt
 ```
 
+Or with Homebrew on Apple Silicon: `brew install aperez32/tap/ultraprompt`.
+
 macOS 12 or newer. Nothing to compile, about 4 MB. No agent installed yet?
 `ultraprompt --demo` runs on fake ones: free, no account needed.
 
@@ -94,9 +96,12 @@ ultraprompt --tour                # every feature once, checked off as it happen
 - **Neovim:** it uses yours if it's 0.12 or newer, or downloads 0.13 into its own
   folder. Your own Neovim config is never touched.
 - **Where it goes:** `~/.local/share/ultraprompt`, and the command in
-  `~/.local/bin`. Downloads are checksum verified.
-- **Update:** `ultraprompt update`. It tells you when there's a new version.
-- **Uninstall:** `rm -rf ~/.local/share/ultraprompt ~/.local/bin/ultraprompt`
+  `~/.local/bin`. Downloads are checksum verified. Homebrew installs it the usual
+  Homebrew way and brings its own Neovim.
+- **Update:** `ultraprompt update` (with Homebrew it runs `brew upgrade` for you).
+  It tells you when there's a new version.
+- **Uninstall:** `rm -rf ~/.local/share/ultraprompt ~/.local/bin/ultraprompt`, or
+  `brew uninstall ultraprompt`
 - **From source** (needs Apple's Command Line Tools): `ULTRAPROMPT_FROM_SOURCE=1`
   with the installer, or in a clone: `scripts/deps.sh`, then `bin/ultraprompt`.
 
