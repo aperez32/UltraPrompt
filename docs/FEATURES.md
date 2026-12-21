@@ -98,8 +98,10 @@ effects by tier, each rule with a cooldown, using the tactics in
 
 One ULTRAPROMPT holds several windows, one project each (`windows.lua`: a Neovim
 tab page with its own folder, agents, sidebar and cards). Alt-h / Alt-l flip,
-Alt-w picks one or opens one for a project folder, `:UpWindow [dir]` and
-`:UpWindowClose` do the same by command. The bottom left shows the others:
+Alt-w picks one or opens one for a project folder, Alt-Shift-x closes the
+current one (its agents end and can be resumed; it asks again while they work,
+and the last window stays). `:UpWindow [dir]` and `:UpWindowClose` do the same
+by command. The bottom left shows the others:
 `1 ultraprompt · 2 blog ✓ · 3 weekend ‼1 ⠹2` (done, needs you, working).
 XP, achievements and the characters are shared. Alt-q counts busy agents in
 every window; Alt-c and a restart bring every window back.

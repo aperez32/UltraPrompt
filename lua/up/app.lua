@@ -3,6 +3,8 @@
 --   Alt-x  close the current session: end its process and remove its card
 --          (asks first if it's mid-turn or waiting on you). The agent's
 --          saved session stays, so :UpResume can bring it back.
+--   Alt-Shift-x  close the current window (the project tab) and its
+--          sessions; asks first the same way. The last window stays.
 --   Alt-q  quit. If an agent is mid-turn or waiting on you, it asks first
 --          (Alt-q again within 3s).
 --   Alt-r  restart in place: the open agent sessions are saved, ULTRAPROMPT
@@ -20,11 +22,11 @@ M.CONFIRM_MS = 3000
 
 function M.restart_file() return vim.fn.stdpath('state') .. '/restart.json' end
 
--- sessions still working: { names }
-function M.busy()
+-- sessions still working: { names }. list: just these (default: every
+-- window's sessions, since quitting ends them all)
+function M.busy(list)
   local stats, out = require('up.stats'), {}
-  -- every window's sessions (quitting ends them all)
-  local all = vim.tbl_map(function(x) return x.s end, require('up.windows').all_sessions())
+  local all = list or vim.tbl_map(function(x) return x.s end, require('up.windows').all_sessions())
   if #all == 0 then all = require('up.sessions').list end
   for _, s in ipairs(all) do
     local rec = stats.sessions[s.id]
@@ -34,7 +36,7 @@ function M.busy()
 end
 
 local armed = {}
-local KEYS = { quit = 'Alt-q', restart = 'Alt-r', close = 'Alt-x' }
+local KEYS = { quit = 'Alt-q', restart = 'Alt-r', close = 'Alt-x', ['close the window'] = 'Alt-Shift-x' }
 -- true when it is fine to go ahead (nothing busy, or asked twice).
 -- busy: names of the agents in the way (default: every busy session)
 function M.confirmed(what, busy)

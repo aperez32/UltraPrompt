@@ -1,8 +1,9 @@
 -- Windows: one ULTRAPROMPT holds several, one project each, like browser
 -- tabs. A window is a Neovim tab page with its own folder (tab-local cwd),
--- agent sessions, sidebar and main pane. Alt-[ / Alt-] flip between them,
--- Alt-w picks one (or opens a new one for a project folder), and the bottom
--- left of the screen shows how the other windows are doing.
+-- agent sessions, sidebar and main pane. Alt-h / Alt-l flip between them,
+-- Alt-w picks one (or opens a new one for a project folder), Alt-Shift-x
+-- closes the current one, and the bottom left of the screen shows how the
+-- other windows are doing.
 --
 -- up.sessions keeps its interface (list, cur, side_win, side_buf, main) for
 -- the window you are looking at; leaving a tab page saves those into its
@@ -133,6 +134,18 @@ function M.close()
   end
   events.emit({ src = 'up', kind = 'up.window', d = { kind = 'close', name = w.name } })
   return true
+end
+
+-- Alt-Shift-x and :UpWindowClose: like close(), but asks again while this
+-- window's agents work or wait on you, and says why the last window stays.
+function M.close_asking()
+  if #M.list < 2 then
+    require('up.banner').toast('the last window stays · Alt-q quits', { kind = 'info', ms = 2500 })
+    return false
+  end
+  local app = require('up.app')
+  if not app.confirmed('close the window', app.busy(sessions().list)) then return false end
+  return M.close()
 end
 
 -- Alt-w: every window, plus a new one.

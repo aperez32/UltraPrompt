@@ -73,9 +73,9 @@ function M.setup(opts)
     if a.args == '' then return windows.pick() end
     if windows.new(a.args) then require('up').new_session() end
   end, { nargs = '?', complete = 'dir', desc = 'open a window for a project folder (no folder: the picker)' })
-  vim.api.nvim_create_user_command('UpWindowClose', function()
-    if not windows.close() then vim.notify('ultraprompt: the last window stays', vim.log.levels.INFO) end
-  end, { desc = "close this window and its sessions (they can be resumed)" })
+  map({ 'n', 't' }, '<A-X>', function() windows.close_asking() end, { desc = 'close this window and its sessions (asks again while they work)' })
+  vim.api.nvim_create_user_command('UpWindowClose', function() windows.close_asking() end,
+    { desc = "close this window and its sessions (they can be resumed)" })
   -- Alt-n asks which installed agent to start (or opens the one you used last
   -- after "don't ask again"); Alt-Shift-n always asks
   local function new_session(opts)

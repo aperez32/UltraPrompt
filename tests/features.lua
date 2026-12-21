@@ -1444,6 +1444,48 @@ T.test('windows: one project each, flip, the strip, save and restore, news and c
   fresh()
 end)
 
+T.test('windows: Alt-Shift-x closes this window, asks again while its agents work; the last one stays', function()
+  local windows, sessions, stats, banner = require('up.windows'), require('up.sessions'), require('up.stats'), require('up.banner')
+  fresh()
+  local key = vim.fn.maparg('<A-X>', 't', false, true)
+  assert(key.callback, 'Alt-Shift-x is mapped')
+  local toasts, orig_toast = {}, banner.toast
+  banner.toast = function(msg, ...) toasts[#toasts + 1] = msg; return orig_toast(msg, ...) end
+  local ok, err = pcall(function()
+    sessions.open_sidebar()
+    local here = sessions.new({ name = 'here', cmd = { 'sh', '-c', 'exec cat' } })
+    key.callback()
+    T.eq(#windows.list, 1, 'the last window stays')
+    assert(toasts[#toasts]:find('Alt-q', 1, true), toasts[#toasts])
+    -- a busy agent in another window doesn't hold this one up
+    stats.set_state(stats.session(here.id), 'busy')
+    local dir = vim.fn.tempname()
+    vim.fn.mkdir(dir, 'p')
+    windows.new(dir, 'idle-one')
+    sessions.new({ name = 'idle', cmd = { 'sh', '-c', 'exec cat' } })
+    key.callback()
+    T.eq(#windows.list, 1, 'idle window closes at once')
+    T.eq(windows.cur, 1, 'back to the first')
+    -- its own busy agent: asks first, the second press closes
+    windows.new(dir, 'busy-one')
+    local busy = sessions.new({ name = 'busy', cmd = { 'sh', '-c', 'exec cat' } })
+    local pid = vim.fn.jobpid(busy.job)
+    stats.set_state(stats.session(busy.id), 'waiting')
+    key.callback()
+    T.eq(#windows.list, 2, 'asks first')
+    assert(toasts[#toasts]:find('busy still working', 1, true) and toasts[#toasts]:find('Alt-Shift-x again', 1, true), toasts[#toasts])
+    key.callback()
+    T.eq(#windows.list, 1, 'second press closes')
+    T.wait(3000, function() return not require('up.reaper').alive(pid) end, 'its agent ended')
+    T.eq(sessions.list[1], here, 'the first window is untouched')
+  end)
+  banner.toast = orig_toast
+  while #windows.list > 1 do windows.switch(#windows.list); windows.close() end
+  vim.cmd.stopinsert()
+  fresh()
+  assert(ok, err)
+end)
+
 T.test('windows: effects come along when you flip, mid-animation, and end as usual; menus stay', function()
   local windows, sessions, banner, juice, news, galaxy = require('up.windows'), require('up.sessions'), require('up.banner'),
     require('up.juice'), require('up.news'), require('up.galaxy')

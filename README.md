@@ -62,7 +62,7 @@ Alt keys work from anywhere, even while you type to an agent.
 |---|---|
 | `Alt-n` / `Alt-Shift-n` | new agent session / always ask which agent |
 | `Alt-j` `Alt-k`, `Alt-1`…`Alt-9` | next / previous session, jump to one |
-| `Alt-x` | close the current session (asks again while it works) |
+| `Alt-x` / `Alt-Shift-x` | close the current session / the whole window (both ask again while agents work) |
 | `Alt-h` `Alt-l` / `Alt-w` | previous / next window / pick one, or open one for a project folder |
 | `Alt-c` | bring back the sessions you had up last time |
 | `Alt-e` | expand / collapse the current session's subagents |
@@ -73,7 +73,7 @@ Alt keys work from anywhere, even while you type to an agent.
 
 Commands: `:UpNew <agent> [dir]`, `:UpAgent` (pick the agent; Alt-n asks again),
 `:UpResume [id|last]`, `:UpContinue`, `:UpStats`, `:UpAchievements`,
-`:UpSubagents`, `:UpWindow [dir]`, `:UpWindowClose`, `:UpDemo [1|2]`, `:UpFake [name]` (a free fake agent).
+`:UpSubagents`, `:UpWindow [dir]`, `:UpWindowClose`, `:UpDemo [1|2|tour]`, `:UpTour`, `:UpFake [name]` (a free fake agent).
 
 **Windows:** one ULTRAPROMPT holds several, one project each, like browser tabs.
 Each has its own folder, agents and sidebar; the bottom left shows how the
